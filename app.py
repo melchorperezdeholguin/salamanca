@@ -1,9 +1,11 @@
 import base64
+import random
 
 import streamlit as st
 
 # ======================================================================
 #  EL DEBATE DE SALAMANCA  ·  RPG de texto teológico (año 1499)
+#  v2 · finales múltiples, barajado, caché de imágenes y accesibilidad
 # ======================================================================
 
 st.set_page_config(
@@ -66,7 +68,7 @@ h1, h2, h3, h4, h5, h6 {
 
 .firma {
     text-align: right;
-    color: #8d7448;
+    color: #a8905e;            /* WCAG AA: subido desde #8d7448 */
     font-size: 0.86rem;
     letter-spacing: 0.06em;
     margin-top: 0.9rem;
@@ -75,7 +77,7 @@ h1, h2, h3, h4, h5, h6 {
 .adorno {
     display: block;
     text-align: center;
-    color: #8a6a33;
+    color: #a8905e;
     font-size: 1rem;
     letter-spacing: 0.5em;
     margin-bottom: 0.55rem;
@@ -88,6 +90,14 @@ h1, h2, h3, h4, h5, h6 {
 .fallo {
     border-color: #7a3a2a;
     box-shadow: inset 0 0 80px rgba(80, 20, 15, 0.32), 0 8px 26px rgba(0,0,0,0.5);
+}
+
+/* ---------- Honor (final épico) ---------- */
+.honor {
+    border-color: #e0b95f;
+    box-shadow:
+        inset 0 0 90px rgba(120, 90, 20, 0.35),
+        0 0 34px rgba(224, 185, 95, 0.30);
 }
 
 /* ---------- Pregunta ---------- */
@@ -173,30 +183,21 @@ div[data-testid="stProgress"] div[role="progressbar"] {
 st.markdown(CSS, unsafe_allow_html=True)
 
 # ----------------------------------------------------------------------
-#  RECURSOS GRÁFICOS · imágenes subidas a la raíz del repositorio
+#  RECURSOS GRÁFICOS · imágenes en la raíz del repositorio
 # ----------------------------------------------------------------------
-IMAGENES_PREGUNTA = {
-    0: "hereje.jpg",       # I · La Santísima Trinidad
-    1: "eucaristia.jpg",   # II · La Sagrada Eucaristía
-    2: None,               # III · La Autoridad de la Iglesia (sin imagen)
-}
-
-IMAGEN_INICIO = "salamanca.jpg"
-IMAGEN_FINAL = "maestro.jpg"
+IMAGEN_INICIO = "salamanca.jpg"   # fondo a pantalla completa
+IMAGEN_FINAL = "maestro.jpg"      # veredicto del maestro
 
 
+@st.cache_data(show_spinner=False)
 def _b64_imagen(ruta: str) -> str:
-    """Devuelve la imagen local codificada en base64 (para CSS)."""
+    """Codifica la imagen en base64 una sola vez (cacheada)."""
     with open(ruta, "rb") as f:
         return base64.b64encode(f.read()).decode()
 
 
 def fondo_pantalla_inicio():
-    """
-    Pinta `salamanca.jpg` como fondo a pantalla completa con un filtro oscuro
-    para que el texto dorado del pergamino siga siendo legible.
-    Si el archivo no existe, cae de forma segura a `st.image`.
-    """
+    """`salamanca.jpg` como fondo total con filtro oscuro para legibilidad."""
     try:
         data = _b64_imagen(IMAGEN_INICIO)
     except Exception:
@@ -224,12 +225,27 @@ def fondo_pantalla_inicio():
     )
 
 
+def imagen_enmarcada(ruta: str):
+    """Dibuja una imagen local dentro del marco medieval (silenciosa si falta)."""
+    if not ruta:
+        return
+    try:
+        st.markdown("<div class='marco-img'>", unsafe_allow_html=True)
+        st.image(ruta, use_container_width=True)
+        st.markdown("</div>", unsafe_allow_html=True)
+    except Exception:
+        # Si el archivo no existe, dejamos el hueco sin romper el juego.
+        pass
+
+
 # ----------------------------------------------------------------------
-#  BANCO DE PREGUNTAS · Apologética de nivel medio
+#  BANCO DE PREGUNTAS · cada pregunta porta su propia imagen
+#  (así el barajado no rompe la correspondencia imagen ↔ pregunta)
 # ----------------------------------------------------------------------
 PREGUNTAS = [
     {
         "categoria": "I · La Santísima Trinidad",
+        "imagen": "hereje.jpg",
         "pregunta": (
             "Un hereje arriano discute contigo en el patio de las Escuelas Mayores y sostiene: "
             "«Jesús es una criatura excelsa, la primera de todas, pero no es Dios». "
@@ -252,6 +268,7 @@ PREGUNTAS = [
     },
     {
         "categoria": "II · La Sagrada Eucaristía",
+        "imagen": "eucaristia.jpg",
         "pregunta": (
             "Un adversario te interrumpe: «En la Cena el pan no es más que un símbolo, "
             "un memorial que nos recuerda la muerte del Señor». ¿Qué respondes?"
@@ -274,6 +291,7 @@ PREGUNTAS = [
     },
     {
         "categoria": "III · La Autoridad de la Iglesia",
+        "imagen": "maestro.jpg",   # el Maestro = la Autoridad que preside el examen
         "pregunta": (
             "El maestro de los herejes te desafía ante el tribunal: «Basta la sola Escritura; "
             "no necesitamos Tradición ni Magisterio. ¡La Iglesia es una invención humana!». "
@@ -308,11 +326,18 @@ DEFAULTS = {
     "resultado": None,
     "aciertos": 0,
     "fallos": 0,
+    "orden": None,        # orden barajado de preguntas
+    "toast": None,        # micro-feedback
+    "toast_icon": None,
 }
 
 for _clave, _valor in DEFAULTS.items():
     if _clave not in st.session_state:
         st.session_state[_clave] = _valor
+
+# Barajado inicial (rejugabilidad): se genera una vez por partida.
+if st.session_state["orden"] is None:
+    st.session_state["orden"] = random.sample(range(len(PREGUNTAS)), len(PREGUNTAS))
 
 # ----------------------------------------------------------------------
 #  FUNCIONES DE ESTADO
@@ -320,50 +345,61 @@ for _clave, _valor in DEFAULTS.items():
 def reiniciar_partida():
     for k, v in DEFAULTS.items():
         st.session_state[k] = v
+    # Nuevo barajado inmediato para la siguiente partida.
+    st.session_state["orden"] = random.sample(range(len(PREGUNTAS)), len(PREGUNTAS))
 
 
 def iniciar_examen():
-    st.session_state.pantalla = "examen"
+    st.session_state["pantalla"] = "examen"
 
 
 def siguiente_pregunta():
-    st.session_state.indice += 1
-    st.session_state.resultado = None
-    if st.session_state.indice >= len(PREGUNTAS):
-        st.session_state.pantalla = "final"
+    st.session_state["indice"] += 1
+    st.session_state["resultado"] = None
+    # Fin por agotar preguntas o por perder toda la Fe.
+    if (st.session_state["indice"] >= len(PREGUNTAS)
+            or st.session_state["fe"] <= 0):
+        st.session_state["pantalla"] = "final"
 
 
 def responder(indice_opcion: int):
-    preg = PREGUNTAS[st.session_state.indice]
+    idx_real = st.session_state["orden"][st.session_state["indice"]]
+    preg = PREGUNTAS[idx_real]
     correcta = preg["correcta"]
 
     elegido = f"{'ABCD'[indice_opcion]}) {preg['opciones'][indice_opcion]}"
     correcta_txt = f"{'ABCD'[correcta]}) {preg['opciones'][correcta]}"
 
     if indice_opcion == correcta:
-        st.session_state.sabiduria = min(100, st.session_state.sabiduria + 30)
-        st.session_state.aciertos += 1
-        st.session_state.resultado = {
+        st.session_state["sabiduria"] = min(100, st.session_state["sabiduria"] + 30)
+        st.session_state["fe"] = min(100, st.session_state["fe"] + 5)  # respiro narrativo
+        st.session_state["aciertos"] += 1
+        st.session_state["resultado"] = {
             "tipo": "acierto",
             "texto": preg["exito"],
             "explicacion": preg["explicacion"],
         }
+        st.session_state["toast"] = "✦ La Verdad te sostiene"
+        st.session_state["toast_icon"] = "📜"
     else:
-        st.session_state.fe = max(0, st.session_state.fe - 30)
-        st.session_state.fallos += 1
-        st.session_state.resultado = {
+        # -35 calibrado: fallar las TRES preguntas agota la Fe (100 → 65 → 30 → 0),
+        # haciendo por fin alcanzable el final "Has perdido la fe".
+        st.session_state["fe"] = max(0, st.session_state["fe"] - 35)
+        st.session_state["fallos"] += 1
+        st.session_state["resultado"] = {
             "tipo": "fallo",
             "elegido": elegido,
             "correcta": correcta_txt,
             "explicacion": preg["explicacion"],
         }
+        st.session_state["toast"] = "⚠ La duda te corroe"
+        st.session_state["toast_icon"] = "🕯"
 
-    st.session_state.preguntas_restantes = max(
-        0, st.session_state.preguntas_restantes - 1
+    st.session_state["preguntas_restantes"] = max(
+        0, st.session_state["preguntas_restantes"] - 1
     )
-
-    if st.session_state.fe <= 0:
-        st.session_state.pantalla = "final"
+    # Ya no saltamos directo al final: dejamos ver la última explicación
+    # y el jugador avanza con "Continuar" (siguiente_pregunta decide el final).
 
 
 # ----------------------------------------------------------------------
@@ -373,27 +409,26 @@ def barra_atributos():
     c1, c2 = st.columns(2)
     with c1:
         st.markdown("<span class='atributo'>📜 Sabiduría</span>", unsafe_allow_html=True)
-        st.progress(min(max(st.session_state.sabiduria, 0), 100) / 100)
+        st.progress(min(max(st.session_state["sabiduria"], 0), 100) / 100)
         st.markdown(
-            f"<div class='cifra'>{st.session_state.sabiduria} / 100</div>",
+            f"<div class='cifra'>{st.session_state['sabiduria']} / 100</div>",
             unsafe_allow_html=True,
         )
     with c2:
         st.markdown("<span class='atributo'>✝ Fe</span>", unsafe_allow_html=True)
-        st.progress(min(max(st.session_state.fe, 0), 100) / 100)
+        st.progress(min(max(st.session_state["fe"], 0), 100) / 100)
         st.markdown(
-            f"<div class='cifra'>{st.session_state.fe} / 100</div>",
+            f"<div class='cifra'>{st.session_state['fe']} / 100</div>",
             unsafe_allow_html=True,
         )
 
 
 def render_inicio():
-    # 1) Fondo a pantalla completa con salamanca.jpg + filtro oscuro
     fondo_pantalla_inicio()
 
     st.markdown(
         "<div style='text-align:center; font-family:Cinzel,serif; font-size:0.78rem; "
-        "letter-spacing:0.35em; color:#8a6a33; margin-bottom:0.2rem;'>"
+        "letter-spacing:0.35em; color:#a8905e; margin-bottom:0.2rem;'>"
         "SALAMANTICA · A.D. MCCCCLXXXXIX</div>",
         unsafe_allow_html=True,
     )
@@ -407,8 +442,8 @@ def render_inicio():
 
     st.markdown(
         """
-        <div class="pergamino">
-            <span class="adorno">❦</span>
+        <div class="pergamino" role="region" aria-label="Palabras del maestro">
+            <span class="adorno" aria-hidden="true">❦</span>
             <p class="maestro">«Date prisa, hermano, el tiempo corre. Los herejes se multiplican
             y necesitamos hombres con conocimiento teológico.</p>
             <p class="maestro">Si quieres ir a la misión, primero debes demostrar que dominas
@@ -421,11 +456,12 @@ def render_inicio():
 
     st.markdown(
         """
-        <div class="pergamino">
+        <div class="pergamino" role="region" aria-label="Presentación de Fray Julián">
             <p><strong>Fray Julián de Toledo</strong>, 24 años, arrodillado ante su maestro
             en el patio de las Escuelas Mayores. El aire huele a incienso y a pergamino viejo.
-            Tres preguntas decidirán si eres digno de partir hacia los reinos herejes.</p>
-            <p style="color:#9c8659; font-style:italic;">Sabiduría 0 &nbsp;·&nbsp; Fe 100
+            Tres preguntas —barajadas en cada partida— decidirán si eres digno de partir
+            hacia los reinos herejes.</p>
+            <p style="color:#a8905e; font-style:italic;">Sabiduría 0 &nbsp;·&nbsp; Fe 100
             &nbsp;·&nbsp; Preguntas restantes 3</p>
         </div>
         """,
@@ -437,18 +473,18 @@ def render_inicio():
 
 
 def render_resultado():
-    r = st.session_state.resultado
+    r = st.session_state["resultado"]
 
     if r["tipo"] == "acierto":
         st.markdown(
             f"""
-            <div class="pergamino acierto">
+            <div class="pergamino acierto" role="status" aria-live="polite">
                 <div class="pregunta-titulo" style="color:#9fe0a0; border-bottom-color:#3f6b3f;">
                     ✦ ACIERTO
                 </div>
                 <p style="color:#f0d59a;">{r['texto']}</p>
                 <p style="font-size:0.98rem; color:#cdbb96;">{r['explicacion']}</p>
-                <p class="firma">+30 de Sabiduría</p>
+                <p class="firma">+30 de Sabiduría · +5 de Fe</p>
             </div>
             """,
             unsafe_allow_html=True,
@@ -456,7 +492,7 @@ def render_resultado():
     else:
         st.markdown(
             f"""
-            <div class="pergamino fallo">
+            <div class="pergamino fallo" role="status" aria-live="polite">
                 <div class="pregunta-titulo" style="color:#e88a7a; border-bottom-color:#6b2f2f;">
                     ✖ HAS FALLADO
                 </div>
@@ -464,7 +500,7 @@ def render_resultado():
                 <p style="color:#d9b45e; margin-top:0.6rem;">
                     <strong>Respuesta correcta:</strong> {r['correcta']}</p>
                 <p style="font-size:0.98rem; color:#cdbb96;">{r['explicacion']}</p>
-                <p class="firma">−30 de Fe</p>
+                <p class="firma">−35 de Fe</p>
             </div>
             """,
             unsafe_allow_html=True,
@@ -472,17 +508,26 @@ def render_resultado():
 
 
 def render_examen():
-    indice = st.session_state.indice
+    indice = st.session_state["indice"]
+
+    # Micro-feedback tipográfico (una sola vez).
+    if st.session_state.get("toast"):
+        st.toast(
+            st.session_state["toast"],
+            icon=st.session_state.get("toast_icon") or "📜",
+        )
+        st.session_state["toast"] = None
+        st.session_state["toast_icon"] = None
 
     # Guarda de seguridad
     if indice >= len(PREGUNTAS):
-        st.session_state.pantalla = "final"
+        st.session_state["pantalla"] = "final"
         st.rerun()
 
     st.markdown(
         "<div style='text-align:center; font-family:Cinzel,serif; font-size:1.3rem; "
         "color:#d9b45e; letter-spacing:0.12em;'>EL EXAMEN DE APOLOGÉTICA</div>"
-        "<div style='text-align:center; color:#8d7448; letter-spacing:0.22em; "
+        "<div style='text-align:center; color:#a8905e; letter-spacing:0.22em; "
         "font-size:0.78rem; margin-top:0.3rem;'>FRAY JULIÁN · TRIBUNAL DE SALAMANCA</div>",
         unsafe_allow_html=True,
     )
@@ -493,32 +538,35 @@ def render_examen():
     st.markdown(
         f"<p style='text-align:center; letter-spacing:0.25em; color:#a08a63; "
         f"font-size:0.82rem; margin-top:0.4rem;'>PREGUNTA {indice + 1} DE {len(PREGUNTAS)}"
-        f" &nbsp;·&nbsp; RESTANTES: {st.session_state.preguntas_restantes}</p>",
+        f" &nbsp;·&nbsp; RESTANTES: {st.session_state['preguntas_restantes']}</p>",
         unsafe_allow_html=True,
     )
 
-    # 2) Imagen temática según la pregunta actual
-    ruta_img = IMAGENES_PREGUNTA.get(indice)
-    if ruta_img:
-        try:
-            st.markdown("<div class='marco-img'>", unsafe_allow_html=True)
-            st.image(ruta_img, use_container_width=True)
-            st.markdown("</div>", unsafe_allow_html=True)
-        except Exception:
-            # Si la imagen no se encuentra, dejamos el espacio vacío sin romper el juego
-            pass
+    # Aviso de última pregunta (usa preguntas_restantes de forma significativa).
+    if st.session_state["preguntas_restantes"] == 1 and st.session_state["resultado"] is None:
+        st.markdown(
+            "<p style='text-align:center; color:#e0b95f; letter-spacing:0.3em; "
+            "font-size:0.8rem; margin-top:-0.2rem;'>⚜ &nbsp;ÚLTIMA PREGUNTA&nbsp; ⚜</p>",
+            unsafe_allow_html=True,
+        )
+
+    idx_real = st.session_state["orden"][indice]
+    preg = PREGUNTAS[idx_real]
+
+    # Imagen temática (viaja con la pregunta, sobrevive al barajado).
+    imagen_enmarcada(preg.get("imagen"))
 
     st.write("")
 
-    if st.session_state.resultado is not None:
+    if st.session_state["resultado"] is not None:
         render_resultado()
         st.write("")
-        st.button("➜ Continuar", use_container_width=True, on_click=siguiente_pregunta)
+        etiqueta = "⚖  Recibir el juicio" if st.session_state["fe"] <= 0 else "➜ Continuar"
+        st.button(etiqueta, use_container_width=True, on_click=siguiente_pregunta)
     else:
-        preg = PREGUNTAS[indice]
         st.markdown(
-            f"<div class='pergamino'>"
-            f"<span class='adorno'>❦</span>"
+            f"<div class='pergamino' role='region' aria-label='Enunciado de la pregunta'>"
+            f"<span class='adorno' aria-hidden='true'>❦</span>"
             f"<div class='pregunta-titulo'>{preg['categoria']}</div>"
             f"<div class='pregunta-texto'>{preg['pregunta']}</div>"
             f"</div>",
@@ -537,8 +585,9 @@ def render_examen():
 
 
 def render_final():
-    fe = st.session_state.fe
-    sab = st.session_state.sabiduria
+    fe = st.session_state["fe"]
+    sab = st.session_state["sabiduria"]
+    aciertos = st.session_state["aciertos"]
 
     st.markdown(
         "<div style='text-align:center; font-family:Cinzel,serif; font-size:1.35rem; "
@@ -546,32 +595,39 @@ def render_final():
         unsafe_allow_html=True,
     )
     st.markdown(
-        "<div style='text-align:center; color:#8d7448; letter-spacing:0.2em; "
+        "<div style='text-align:center; color:#a8905e; letter-spacing:0.2em; "
         "font-size:0.8rem; margin-bottom:1.2rem;'>"
-        f"Sabiduría {sab} · Fe {fe} · Aciertos {st.session_state.aciertos}/3 · "
-        f"Fallos {st.session_state.fallos}/3</div>",
+        f"Sabiduría {sab} · Fe {fe} · Aciertos {aciertos}/{len(PREGUNTAS)} · "
+        f"Fallos {st.session_state['fallos']}/{len(PREGUNTAS)} · "
+        f"Restantes {st.session_state['preguntas_restantes']}</div>",
         unsafe_allow_html=True,
     )
 
     barra_atributos()
     st.write("")
 
-    # 3) maestro.jpg centrada y con ancho máximo antes del veredicto
+    # Retrato del maestro, centrado y con ancho contenido.
     try:
         col_izq, col_cen, col_der = st.columns([1, 2, 1])
         with col_cen:
-            st.markdown("<div class='marco-img'>", unsafe_allow_html=True)
-            st.image(IMAGEN_FINAL, use_container_width=True)
-            st.markdown("</div>", unsafe_allow_html=True)
+            imagen_enmarcada(IMAGEN_FINAL)
         st.write("")
     except Exception:
         pass
 
+    # ---- Cuatro desenlaces ----
     if fe <= 0:
         titulo = "HAS PERDIDO LA FE"
         mensaje = "Has dudado demasiado. Regresa al convento a estudiar las Escrituras."
         clase = "fallo"
         adorno = "✝"
+    elif aciertos == len(PREGUNTAS):          # sab == 90 y fe == 100
+        titulo = "APROBADO CON HONORES"
+        mensaje = ("El maestro se pone en pie, con los ojos húmedos: «¡Magistral, Fray Julián! "
+                   "En mis largos años de cátedra jamás vi tal dominio de la doctrina sagrada. "
+                   "Toma mi bendición y mi báculo; parte sin temor, pues la Verdad camina contigo».")
+        clase = "acierto honor"
+        adorno = "✠ &nbsp; ✦ &nbsp; ✠"
     elif sab > 50:
         titulo = "APROBADO"
         mensaje = ("El maestro asiente. Has sido aprobado. "
@@ -588,8 +644,8 @@ def render_final():
 
     st.markdown(
         f"""
-        <div class="pergamino {clase}">
-            <span class="adorno">{adorno}</span>
+        <div class="pergamino {clase}" role="region" aria-label="Veredicto del maestro">
+            <span class="adorno" aria-hidden="true">{adorno}</span>
             <div class="pregunta-titulo" style="text-align:center; border-bottom:1px solid #5a4220;">
                 {titulo}
             </div>
@@ -608,9 +664,9 @@ def render_final():
 # ----------------------------------------------------------------------
 #  ENRUTADOR PRINCIPAL
 # ----------------------------------------------------------------------
-if st.session_state.pantalla == "inicio":
+if st.session_state["pantalla"] == "inicio":
     render_inicio()
-elif st.session_state.pantalla == "examen":
+elif st.session_state["pantalla"] == "examen":
     render_examen()
 else:
     render_final()
