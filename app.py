@@ -1,11 +1,14 @@
 import base64
+import inspect
+import os
 import random
 
 import streamlit as st
 
 # ======================================================================
 #  EL DEBATE DE SALAMANCA  ·  RPG de texto teológico (año 1499)
-#  v2 · finales múltiples, barajado, caché de imágenes y accesibilidad
+#  v3 · pool de 6 disputas · 3 al azar por partida · opciones barajadas
+#       compatibilidad de API · caché · accesibilidad · 4 desenlaces
 # ======================================================================
 
 st.set_page_config(
@@ -14,6 +17,15 @@ st.set_page_config(
     layout="centered",
     initial_sidebar_state="collapsed",
 )
+
+# ----------------------------------------------------------------------
+#  CONFIGURACIÓN
+# ----------------------------------------------------------------------
+PREGUNTAS_POR_PARTIDA = 3
+
+IMAGEN_INICIO = "salamanca.jpg"    # fondo a pantalla completa
+IMAGEN_FINAL = "maestro.jpg"       # veredicto del maestro
+IMAGEN_FUERA = "maestro.jpg"       # comodín si falta la imagen de una disputa
 
 # ----------------------------------------------------------------------
 #  ESTILO · pergamino medieval, tinta dorada, noche de Salamanca
@@ -53,6 +65,12 @@ h1, h2, h3, h4, h5, h6 {
     box-shadow:
         inset 0 0 90px rgba(0, 0, 0, 0.80),
         0 10px 30px rgba(0, 0, 0, 0.55);
+    animation: aparecer 0.45s ease both;
+}
+
+@keyframes aparecer {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
 }
 
 .pergamino p {
@@ -68,7 +86,7 @@ h1, h2, h3, h4, h5, h6 {
 
 .firma {
     text-align: right;
-    color: #a8905e;            /* WCAG AA: subido desde #8d7448 */
+    color: #a8905e;            /* WCAG AA */
     font-size: 0.86rem;
     letter-spacing: 0.06em;
     margin-top: 0.9rem;
@@ -138,9 +156,11 @@ div.stButton > button:hover {
     color: #fff3d0;
     box-shadow: 0 0 16px rgba(217, 180, 94, 0.35);
 }
-div.stButton > button:focus:not(:active) {
+div.stButton > button:focus-visible {
     border-color: #d9b45e;
     color: #fff3d0;
+    outline: 2px solid #e0b95f;
+    outline-offset: 2px;
 }
 
 /* ---------- Barras de progreso ---------- */
@@ -171,11 +191,46 @@ div[data-testid="stProgress"] div[role="progressbar"] {
 }
 
 /* ---------- Imágenes enmarcadas ---------- */
-.marco-img img {
+div[data-testid="stImage"] img {
     border: 1px solid #6d5228 !important;
     border-radius: 5px !important;
     filter: brightness(0.82) sepia(0.18) contrast(1.05) saturate(0.9);
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+    transition: filter 0.35s ease;
+}
+div[data-testid="stImage"] img:hover {
+    filter: brightness(0.95) sepia(0.10) contrast(1.05) saturate(1);
+}
+div[data-testid="stImage"] { margin: 0 auto; }
+
+.leyenda {
+    text-align: center;
+    font-family: 'Cinzel', Georgia, serif;
+    color: #a8905e;
+    font-size: 0.78rem;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    margin: 0.35rem 0 0.2rem 0;
+}
+
+/* ---------- Puntos de preguntas restantes ---------- */
+.puntos { display: block; text-align: center; color: #e0b95f; font-size: 0.95rem;
+          letter-spacing: 0.4em; margin: -0.1rem 0 0.3rem 0; }
+
+.aviso-ultima {
+    text-align: center;
+    color: #e0b95f;
+    letter-spacing: 0.3em;
+    font-size: 0.8rem;
+}
+
+/* ---------- Actas del examen ---------- */
+.actas { margin: 0.35rem 0 0 0; padding: 0; }
+.actas p { margin: 0.18rem 0; text-align: left; font-size: 0.98rem; }
+
+/* ---------- Movimiento reducido ---------- */
+@media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
 }
 </style>
 """
@@ -183,30 +238,104 @@ div[data-testid="stProgress"] div[role="progressbar"] {
 st.markdown(CSS, unsafe_allow_html=True)
 
 # ----------------------------------------------------------------------
-#  RECURSOS GRÁFICOS · imágenes en la raíz del repositorio
+#  COMPATIBILIDAD DE API (width / use_container_width · type / kind)
 # ----------------------------------------------------------------------
-IMAGEN_INICIO = "salamanca.jpg"   # fondo a pantalla completa
-IMAGEN_FINAL = "maestro.jpg"      # veredicto del maestro
+_IMG_KW: dict | None = None
+_BTN_KW: dict | None = None
 
 
+def _parametros(func) -> set:
+    try:
+        return set(inspect.signature(func).parameters)
+    except (TypeError, ValueError):
+        return set()
+
+
+def kwargs_imagen() -> dict:
+    """`width='stretch'` en Streamlit moderno; `use_container_width` en versiones previas."""
+    global _IMG_KW
+    if _IMG_KW is None:
+        p = _parametros(st.image)
+        if "width" in p:
+            _IMG_KW = {"width": "stretch"}
+        elif "use_container_width" in p:
+            _IMG_KW = {"use_container_width": True}
+        else:
+            _IMG_KW = {}
+    return dict(_IMG_KW)
+
+
+def kwargs_boton() -> tuple[dict, str]:
+    """Ancho del botón + nombre del parámetro de estilo (`type` o `kind`)."""
+    global _BTN_KW
+    if _BTN_KW is None:
+        p = _parametros(st.button)
+        ancho = ({"width": "stretch"} if "width" in p
+                 else {"use_container_width": True} if "use_container_width" in p
+                 else {})
+        estilo = "type" if "type" in p else "kind"
+        _BTN_KW = (ancho, estilo)
+    ancho, estilo = _BTN_KW
+    return dict(ancho), estilo
+
+
+def boton(label: str, *, key: str | None = None, on_click=None, args=None,
+          primario: bool = False):
+    ancho, estilo = kwargs_boton()
+    kwargs = {"on_click": on_click, args: args, estilo: "primary" if primario else "secondary"}
+    kwargs = {"on_click": on_click, "args": args, estilo: "primary" if primario else "secondary"}
+    if key is not None:
+        kwargs["key"] = key
+    return st.button(label, **ancho, **kwargs)
+
+
+# ----------------------------------------------------------------------
+#  RECURSOS GRÁFICOS
+# ----------------------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def _b64_imagen(ruta: str) -> str:
-    """Codifica la imagen en base64 una sola vez (cacheada)."""
     with open(ruta, "rb") as f:
         return base64.b64encode(f.read()).decode()
 
 
+@st.cache_data(show_spinner=False)
+def _existe(ruta: str | None) -> bool:
+    return bool(ruta) and os.path.isfile(ruta)
+
+
+def _ruta_utilizable(ruta: str | None) -> str | None:
+    """Devuelve la imagen pedida o, si falta, el comodín (o None)."""
+    if _existe(ruta):
+        return ruta
+    return IMAGEN_FUERA if _existe(IMAGEN_FUERA) else None
+
+
+def imagen(ruta: str | None, *, leyenda: str | None = None, centrada: bool = False):
+    """Dibuja una imagen enmarcada; silenciosa si no existe el archivo."""
+    ruta_ok = _ruta_utilizable(ruta)
+    if not ruta_ok:
+        return
+    dibujar = lambda: st.image(ruta_ok, **kwargs_imagen())
+    if centrada:
+        izq, cen, der = st.columns([1, 2, 1])
+        with cen:
+            dibujar()
+    else:
+        dibujar()
+    if leyenda:
+        st.markdown(
+            f"<div class='leyenda'>{leyenda}</div>", unsafe_allow_html=True
+        )
+
+
 def fondo_pantalla_inicio():
-    """`salamanca.jpg` como fondo total con filtro oscuro para legibilidad."""
+    """`salamanca.jpg` a pantalla completa con filtro oscuro para legibilidad."""
+    if not _existe(IMAGEN_INICIO):
+        return
     try:
         data = _b64_imagen(IMAGEN_INICIO)
     except Exception:
-        try:
-            st.image(IMAGEN_INICIO, use_container_width=True)
-        except Exception:
-            pass
         return
-
     st.markdown(
         f"""
         <style>
@@ -225,27 +354,33 @@ def fondo_pantalla_inicio():
     )
 
 
-def imagen_enmarcada(ruta: str):
-    """Dibuja una imagen local dentro del marco medieval (silenciosa si falta)."""
-    if not ruta:
-        return
-    try:
-        st.markdown("<div class='marco-img'>", unsafe_allow_html=True)
-        st.image(ruta, use_container_width=True)
-        st.markdown("</div>", unsafe_allow_html=True)
-    except Exception:
-        # Si el archivo no existe, dejamos el hueco sin romper el juego.
-        pass
-
+# ----------------------------------------------------------------------
+#  RESPUESTAS CANÓNICAS (una sola fuente de verdad por disputa)
+#  Al reutilizar el MISMO objeto en `opciones` y `correcta_texto` queda
+#  imposible que el barajado rompa el remapeo.
+# ----------------------------------------------------------------------
+R_TRINIDAD = ("El Hijo es «consubstancial» (homoousios) al Padre: engendrado, no creado, "
+              "verdadero Dios de verdadero Dios.")
+R_EUCARISTIA = ("Por la transubstanciación, todo el pan se convierte en el Cuerpo de Cristo; "
+                "permanecen solo los accidentes.")
+R_MAGISTERIO = ("La Tradición apostólica y el Magisterio, junto a la Escritura, "
+                "transmiten fielmente la Revelación.")
+R_CALCEDONIA = ("Cristo es verdadero Dios y verdadero hombre, en dos naturalezas "
+                "sin confusión, sin cambio, sin división y sin separación, en una sola Persona.")
+R_THEOTOKOS = ("María es Madre de Dios (Theotókos), porque quien nació de ella "
+               "es una sola Persona: el Verbo encarnado.")
+R_FERAZON = ("La fe y la razón son dos fuentes del mismo Dios: se purifican "
+             "y se sostienen mutuamente, como enseñó Tomás de Aquino.")
 
 # ----------------------------------------------------------------------
-#  BANCO DE PREGUNTAS · cada pregunta porta su propia imagen
-#  (así el barajado no rompe la correspondencia imagen ↔ pregunta)
+#  BANCO DE PREGUNTAS · pool de 6, se juegan PREGUNTAS_POR_PARTIDA
 # ----------------------------------------------------------------------
 PREGUNTAS = [
     {
+        "id": "trinidad",
         "categoria": "I · La Santísima Trinidad",
         "imagen": "hereje.jpg",
+        "leyenda": "Fig. I · El hereje ante las Escuelas",
         "pregunta": (
             "Un hereje arriano discute contigo en el patio de las Escuelas Mayores y sostiene: "
             "«Jesús es una criatura excelsa, la primera de todas, pero no es Dios». "
@@ -253,12 +388,11 @@ PREGUNTAS = [
         ),
         "opciones": [
             "El Hijo es una criatura excelsa, superior a los ángeles, pero no Dios.",
-            "El Hijo es «consubstancial» (homoousios) al Padre: engendrado, no creado, "
-            "verdadero Dios de verdadero Dios.",
+            R_TRINIDAD,
             "El Padre y el Hijo son dos dioses unidos por la caridad.",
             "El Hijo es una emanación del Espíritu Santo, subordinada al Padre.",
         ],
-        "correcta": 1,
+        "correcta_texto": R_TRINIDAD,
         "exito": "¡Bien, Fray Julián! Has defendido la consustancialidad del Hijo.",
         "explicacion": (
             "En el Concilio de Nicea (325) la Iglesia confesó que el Hijo es <em>homoousios</em> "
@@ -267,8 +401,10 @@ PREGUNTAS = [
         ),
     },
     {
+        "id": "eucaristia",
         "categoria": "II · La Sagrada Eucaristía",
         "imagen": "eucaristia.jpg",
+        "leyenda": "Fig. II · El altar y el misterio",
         "pregunta": (
             "Un adversario te interrumpe: «En la Cena el pan no es más que un símbolo, "
             "un memorial que nos recuerda la muerte del Señor». ¿Qué respondes?"
@@ -276,11 +412,10 @@ PREGUNTAS = [
         "opciones": [
             "El pan es solo un signo que nos recuerda la Última Cena.",
             "Cristo está presente únicamente en la asamblea reunida en su nombre.",
-            "Por la transubstanciación, todo el pan se convierte en el Cuerpo de Cristo; "
-            "permanecen solo los accidentes.",
+            R_EUCARISTIA,
             "El pan se destruye y queda una apariencia vacía sin realidad alguna.",
         ],
-        "correcta": 2,
+        "correcta_texto": R_EUCARISTIA,
         "exito": "¡Exacto! Has distinguido con precisión la sustancia de los accidentes.",
         "explicacion": (
             "La transubstanciación —definida en el Lateranense IV (1215) y confirmada en Trento— "
@@ -290,8 +425,10 @@ PREGUNTAS = [
         ),
     },
     {
+        "id": "magisterio",
         "categoria": "III · La Autoridad de la Iglesia",
-        "imagen": "maestro.jpg",   # el Maestro = la Autoridad que preside el examen
+        "imagen": "maestro.jpg",
+        "leyenda": "Fig. III · El Maestro de las Escuelas",
         "pregunta": (
             "El maestro de los herejes te desafía ante el tribunal: «Basta la sola Escritura; "
             "no necesitamos Tradición ni Magisterio. ¡La Iglesia es una invención humana!». "
@@ -301,15 +438,90 @@ PREGUNTAS = [
             "Cada fiel debe interpretar la Escritura según su propio juicio, sin someterse a nadie.",
             "La Iglesia es una institución humana que estorba la libertad del Evangelio.",
             "La Escritura y la Tradición no guardan relación alguna entre sí.",
-            "La Tradición apostólica y el Magisterio, junto a la Escritura, "
-            "transmiten fielmente la Revelación.",
+            R_MAGISTERIO,
         ],
-        "correcta": 3,
+        "correcta_texto": R_MAGISTERIO,
         "exito": "¡Magistral! Has defendido la Tradición apostólica y el Magisterio.",
         "explicacion": (
             "La Revelación nos llega por la Escritura y la Tradición, custodiadas por el Magisterio "
             "de la Iglesia —así lo enseñó el Concilio de Trento—. La Iglesia no es una invención humana: "
-            "fue fundada por Cristo sobre Pedro (Mt 16,18) y es «columna y fundamento de la verdad» (1 Tim 3,15)."
+            "fue fundada por Cristo sobre Pedro (Mt 16,18) y es «columna y fundamento de la verdad» "
+            "(1 Tim 3,15)."
+        ),
+    },
+    {
+        "id": "calcedonia",
+        "categoria": "IV · Las Dos Naturalezas de Cristo",
+        "imagen": "calcedonia.jpg",
+        "leyenda": "Fig. IV · El Pantocrátor de Calcedonia",
+        "pregunta": (
+            "Un monje monofisita te replica: «En Cristo solo hay una naturaleza, la divina; "
+            "la humanidad quedó absorbida como una gota en el mar». "
+            "¿Qué confiesa la fe de Calcedonia?"
+        ),
+        "opciones": [
+            "Cristo tiene una sola naturaleza: la divina, que absorbió la humana.",
+            R_CALCEDONIA,
+            "Cristo es un hombre adoptado por Dios en el bautismo del Jordán.",
+            "Cristo es una teofanía: Dios tomó apariencia humana, pero no carne real.",
+        ],
+        "correcta_texto": R_CALCEDONIA,
+        "exito": "¡Justo! Has confesado las dos naturalezas en una sola Persona.",
+        "explicacion": (
+            "El Concilio de Calcedonia (451) definió que Cristo es <em>verdadero Dios y verdadero hombre</em>, "
+            "conocido en dos naturalezas <em>sin confusión, sin cambio, sin división y sin separación</em>, "
+            "consubstancial al Padre en la divinidad y a nosotros en la humanidad, en una sola Persona "
+            "(<em>hypóstasis</em>). El monofisismo niega su humanidad real; el nestorianismo, "
+            "la unidad de la Persona."
+        ),
+    },
+    {
+        "id": "mariologia",
+        "categoria": "V · La Theotókos",
+        "imagen": "theotokos.jpg",
+        "leyenda": "Fig. V · La Theotókos de Éfeso",
+        "pregunta": (
+            "Un predicador anuncia: «María no puede llamarse Madre de Dios; "
+            "fue solo madre del hombre Jesús». ¿Cómo responde la fe de Éfeso?"
+        ),
+        "opciones": [
+            "María es madre solo del hombre Jesús, no de la Persona divina.",
+            R_THEOTOKOS,
+            "María es una criatura más; su maternidad es puramente simbólica.",
+            "María es madre del Espíritu Santo, que se encarnó en ella.",
+        ],
+        "correcta_texto": R_THEOTOKOS,
+        "exito": "¡Excelente! Has defendido el título de Theotókos frente a Nestorio.",
+        "explicacion": (
+            "El Concilio de Éfeso (431) proclamó a María <em>Theotókos</em>, Madre de Dios. "
+            "No porque haya engendrado a la divinidad —lo divino no tiene madre—, sino porque "
+            "el que nació de ella es una sola Persona: el Hijo de Dios hecho carne. "
+            "Nestorio dividía a Cristo en un hombre y un Verbo; la Iglesia confesó la unidad de la Persona."
+        ),
+    },
+    {
+        "id": "fe_razon",
+        "categoria": "VI · Fe y Razón",
+        "imagen": "aristoteles.jpg",
+        "leyenda": "Fig. VI · El claustro de las Escuelas",
+        "pregunta": (
+            "Un bachiller te provoca en el claustro: «La razón contradice a la fe; "
+            "el filósofo Aristóteles y el Evangelio no pueden ir juntos». "
+            "¿Qué responde la escuela salmantina?"
+        ),
+        "opciones": [
+            "La razón contradice siempre a la fe; hay que elegir una de las dos.",
+            R_FERAZON,
+            "La filosofía es obra del demonio; solo la Escritura es verdadera.",
+            "La razón puede demostrar por sí sola todos los misterios de la fe.",
+        ],
+        "correcta_texto": R_FERAZON,
+        "exito": "¡Bien dicho! Has defendido la armonía entre fe y razón.",
+        "explicacion": (
+            "Santo Tomás de Aquino (1225–1274), cuya autoridad presidía las aulas salmantinas, enseñó que "
+            "<em>la gracia no destruye la naturaleza, sino que la perfecciona</em>. Fe y razón proceden "
+            "del mismo Dios y no pueden contradecirse: la razón alcanza los preámbulos de la fe "
+            "y depura la inteligencia; la fe ilumina lo que la razón no abarca."
         ),
     },
 ]
@@ -321,13 +533,14 @@ DEFAULTS = {
     "pantalla": "inicio",
     "sabiduria": 0,
     "fe": 100,
-    "preguntas_restantes": 3,
+    "preguntas_restantes": PREGUNTAS_POR_PARTIDA,
     "indice": 0,
     "resultado": None,
     "aciertos": 0,
     "fallos": 0,
-    "orden": None,        # orden barajado de preguntas
-    "toast": None,        # micro-feedback
+    "partida_preguntas": None,
+    "historial": None,
+    "toast": None,
     "toast_icon": None,
 }
 
@@ -335,9 +548,34 @@ for _clave, _valor in DEFAULTS.items():
     if _clave not in st.session_state:
         st.session_state[_clave] = _valor
 
-# Barajado inicial (rejugabilidad): se genera una vez por partida.
-if st.session_state["orden"] is None:
-    st.session_state["orden"] = random.sample(range(len(PREGUNTAS)), len(PREGUNTAS))
+if st.session_state["historial"] is None:
+    st.session_state["historial"] = []
+
+
+def _construir_partida() -> list[dict]:
+    """
+    Elige al azar PREGUNTAS_POR_PARTIDA disputas del pool y baraja sus opciones.
+    Cada pregunta devuelta lleva:
+      · 'opciones' barajadas
+      · 'correcta' remapeada a índice (int) dentro de las opciones barajadas
+    """
+    total = min(PREGUNTAS_POR_PARTIDA, len(PREGUNTAS))
+    partida = []
+    for preg in random.sample(PREGUNTAS, total):
+        opciones = list(preg["opciones"])
+        correcta_texto = preg["correcta_texto"]
+        random.shuffle(opciones)
+        # Salvaguarda: si el texto canónico no estuviera en la lista, no rompemos la partida.
+        correcta_idx = next(
+            (i for i, o in enumerate(opciones) if o == correcta_texto), 0
+        )
+        partida.append({**preg, "opciones": opciones, "correcta": correcta_idx})
+    return partida
+
+
+if st.session_state["partida_preguntas"] is None:
+    st.session_state["partida_preguntas"] = _construir_partida()
+
 
 # ----------------------------------------------------------------------
 #  FUNCIONES DE ESTADO
@@ -345,8 +583,8 @@ if st.session_state["orden"] is None:
 def reiniciar_partida():
     for k, v in DEFAULTS.items():
         st.session_state[k] = v
-    # Nuevo barajado inmediato para la siguiente partida.
-    st.session_state["orden"] = random.sample(range(len(PREGUNTAS)), len(PREGUNTAS))
+    st.session_state["historial"] = []
+    st.session_state["partida_preguntas"] = _construir_partida()
 
 
 def iniciar_examen():
@@ -356,15 +594,13 @@ def iniciar_examen():
 def siguiente_pregunta():
     st.session_state["indice"] += 1
     st.session_state["resultado"] = None
-    # Fin por agotar preguntas o por perder toda la Fe.
-    if (st.session_state["indice"] >= len(PREGUNTAS)
+    if (st.session_state["indice"] >= len(st.session_state["partida_preguntas"])
             or st.session_state["fe"] <= 0):
         st.session_state["pantalla"] = "final"
 
 
 def responder(indice_opcion: int):
-    idx_real = st.session_state["orden"][st.session_state["indice"]]
-    preg = PREGUNTAS[idx_real]
+    preg = st.session_state["partida_preguntas"][st.session_state["indice"]]
     correcta = preg["correcta"]
 
     elegido = f"{'ABCD'[indice_opcion]}) {preg['opciones'][indice_opcion]}"
@@ -372,7 +608,7 @@ def responder(indice_opcion: int):
 
     if indice_opcion == correcta:
         st.session_state["sabiduria"] = min(100, st.session_state["sabiduria"] + 30)
-        st.session_state["fe"] = min(100, st.session_state["fe"] + 5)  # respiro narrativo
+        st.session_state["fe"] = min(100, st.session_state["fe"] + 5)   # respiro narrativo
         st.session_state["aciertos"] += 1
         st.session_state["resultado"] = {
             "tipo": "acierto",
@@ -381,9 +617,11 @@ def responder(indice_opcion: int):
         }
         st.session_state["toast"] = "✦ La Verdad te sostiene"
         st.session_state["toast_icon"] = "📜"
+        st.session_state["historial"].append(
+            {"categoria": preg["categoria"], "acierto": True}
+        )
     else:
-        # -35 calibrado: fallar las TRES preguntas agota la Fe (100 → 65 → 30 → 0),
-        # haciendo por fin alcanzable el final "Has perdido la fe".
+        # -35 calibrado: fallar las TRES preguntas agota la Fe (100 → 65 → 30 → 0).
         st.session_state["fe"] = max(0, st.session_state["fe"] - 35)
         st.session_state["fallos"] += 1
         st.session_state["resultado"] = {
@@ -394,12 +632,15 @@ def responder(indice_opcion: int):
         }
         st.session_state["toast"] = "⚠ La duda te corroe"
         st.session_state["toast_icon"] = "🕯"
+        st.session_state["historial"].append(
+            {"categoria": preg["categoria"], "acierto": False}
+        )
 
     st.session_state["preguntas_restantes"] = max(
         0, st.session_state["preguntas_restantes"] - 1
     )
-    # Ya no saltamos directo al final: dejamos ver la última explicación
-    # y el jugador avanza con "Continuar" (siguiente_pregunta decide el final).
+    # No saltamos al final aquí: dejamos leer la explicación y el jugador
+    # pulsa "Continuar" (siguiente_pregunta decide el desenlace).
 
 
 # ----------------------------------------------------------------------
@@ -421,6 +662,17 @@ def barra_atributos():
             f"<div class='cifra'>{st.session_state['fe']} / 100</div>",
             unsafe_allow_html=True,
         )
+
+
+def puntos_restantes():
+    n = st.session_state["preguntas_restantes"]
+    total = len(st.session_state["partida_preguntas"])
+    marcado = "●" * n + "○" * max(0, total - n)
+    st.markdown(
+        f"<span class='puntos' role='img' aria-label='Quedan {n} preguntas de {total}'>"
+        f"{marcado}</span>",
+        unsafe_allow_html=True,
+    )
 
 
 def render_inicio():
@@ -454,22 +706,25 @@ def render_inicio():
         unsafe_allow_html=True,
     )
 
+    total_pool = len(PREGUNTAS)
     st.markdown(
-        """
+        f"""
         <div class="pergamino" role="region" aria-label="Presentación de Fray Julián">
             <p><strong>Fray Julián de Toledo</strong>, 24 años, arrodillado ante su maestro
             en el patio de las Escuelas Mayores. El aire huele a incienso y a pergamino viejo.
-            Tres preguntas —barajadas en cada partida— decidirán si eres digno de partir
-            hacia los reinos herejes.</p>
+            El tribunal extraerá <strong>{PREGUNTAS_POR_PARTIDA} disputas de entre {total_pool}</strong>,
+            al azar, y en orden y forma distintos en cada partida.</p>
+            <p style="color:#a8905e; font-style:italic;">Cátedras del pool: la Trinidad · la Eucaristía ·
+            la Autoridad de la Iglesia · las dos naturalezas de Cristo · la Theotókos · fe y razón.</p>
             <p style="color:#a8905e; font-style:italic;">Sabiduría 0 &nbsp;·&nbsp; Fe 100
-            &nbsp;·&nbsp; Preguntas restantes 3</p>
+            &nbsp;·&nbsp; Preguntas restantes {PREGUNTAS_POR_PARTIDA}</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
     st.write("")
-    st.button("⚔  Aceptar el desafío", use_container_width=True, on_click=iniciar_examen)
+    boton("⚔  Aceptar el desafío", on_click=iniciar_examen, primario=True)
 
 
 def render_resultado():
@@ -509,18 +764,16 @@ def render_resultado():
 
 def render_examen():
     indice = st.session_state["indice"]
+    partida = st.session_state["partida_preguntas"]
 
-    # Micro-feedback tipográfico (una sola vez).
+    # Micro-feedback tipográfico (una sola vez por jugada).
     if st.session_state.get("toast"):
-        st.toast(
-            st.session_state["toast"],
-            icon=st.session_state.get("toast_icon") or "📜",
-        )
+        st.toast(st.session_state["toast"],
+                 icon=st.session_state.get("toast_icon") or "📜")
         st.session_state["toast"] = None
         st.session_state["toast_icon"] = None
 
-    # Guarda de seguridad
-    if indice >= len(PREGUNTAS):
+    if indice >= len(partida):
         st.session_state["pantalla"] = "final"
         st.rerun()
 
@@ -537,35 +790,25 @@ def render_examen():
 
     st.markdown(
         f"<p style='text-align:center; letter-spacing:0.25em; color:#a08a63; "
-        f"font-size:0.82rem; margin-top:0.4rem;'>PREGUNTA {indice + 1} DE {len(PREGUNTAS)}"
+        f"font-size:0.82rem; margin-top:0.4rem;'>DISPUTA {indice + 1} DE {len(partida)}"
         f" &nbsp;·&nbsp; RESTANTES: {st.session_state['preguntas_restantes']}</p>",
         unsafe_allow_html=True,
     )
+    puntos_restantes()
 
-    # Aviso de última pregunta (usa preguntas_restantes de forma significativa).
-    if st.session_state["preguntas_restantes"] == 1 and st.session_state["resultado"] is None:
-        st.markdown(
-            "<p style='text-align:center; color:#e0b95f; letter-spacing:0.3em; "
-            "font-size:0.8rem; margin-top:-0.2rem;'>⚜ &nbsp;ÚLTIMA PREGUNTA&nbsp; ⚜</p>",
-            unsafe_allow_html=True,
-        )
+    preg = partida[indice]
 
-    idx_real = st.session_state["orden"][indice]
-    preg = PREGUNTAS[idx_real]
-
-    # Imagen temática (viaja con la pregunta, sobrevive al barajado).
-    imagen_enmarcada(preg.get("imagen"))
-
-    st.write("")
-
-    if st.session_state["resultado"] is not None:
-        render_resultado()
+    if st.session_state["resultado"] is None:
+        if st.session_state["preguntas_restantes"] == 1:
+            st.markdown(
+                "<p class='aviso-ultima'>⚜ &nbsp;ÚLTIMA DISPUTA&nbsp; ⚜</p>",
+                unsafe_allow_html=True,
+            )
+        imagen(preg.get("imagen"), leyenda=preg.get("leyenda"))
         st.write("")
-        etiqueta = "⚖  Recibir el juicio" if st.session_state["fe"] <= 0 else "➜ Continuar"
-        st.button(etiqueta, use_container_width=True, on_click=siguiente_pregunta)
-    else:
+
         st.markdown(
-            f"<div class='pergamino' role='region' aria-label='Enunciado de la pregunta'>"
+            f"<div class='pergamino' role='region' aria-label='Enunciado de la disputa'>"
             f"<span class='adorno' aria-hidden='true'>❦</span>"
             f"<div class='pregunta-titulo'>{preg['categoria']}</div>"
             f"<div class='pregunta-texto'>{preg['pregunta']}</div>"
@@ -574,20 +817,48 @@ def render_examen():
         )
         st.write("")
         for i, opcion in enumerate(preg["opciones"]):
-            letra = "ABCD"[i]
-            st.button(
-                f"{letra})  {opcion}",
+            boton(
+                f"{'ABCD'[i]})  {opcion}",
                 key=f"opcion_{indice}_{i}",
-                use_container_width=True,
                 on_click=responder,
                 args=(i,),
             )
+    else:
+        render_resultado()
+        st.write("")
+        if st.session_state["fe"] <= 0:
+            boton("⚖  Recibir el juicio del maestro",
+                  on_click=siguiente_pregunta, primario=True)
+        elif st.session_state["preguntas_restantes"] == 0:
+            boton("⚖  Recibir el juicio del maestro",
+                  on_click=siguiente_pregunta, primario=True)
+        else:
+            boton("➜ Continuar", on_click=siguiente_pregunta, primario=True)
+
+
+def actas_del_examen():
+    filas = "".join(
+        f"<p style='color:{'#9fe0a0' if it['acierto'] else '#e88a7a'};'>"
+        f"{'✔' if it['acierto'] else '✘'} &nbsp;{it['categoria']}</p>"
+        for it in st.session_state["historial"]
+    )
+    if not filas:
+        return
+    st.markdown(
+        f"<div class='pergamino' role='region' aria-label='Actas del examen'>"
+        f"<span class='adorno' aria-hidden='true'>❦</span>"
+        f"<div class='pregunta-titulo' style='text-align:center;'>Actas del examen</div>"
+        f"<div class='actas' role='list'>{filas}</div>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def render_final():
     fe = st.session_state["fe"]
     sab = st.session_state["sabiduria"]
     aciertos = st.session_state["aciertos"]
+    total = len(st.session_state["partida_preguntas"])
 
     st.markdown(
         "<div style='text-align:center; font-family:Cinzel,serif; font-size:1.35rem; "
@@ -597,23 +868,17 @@ def render_final():
     st.markdown(
         "<div style='text-align:center; color:#a8905e; letter-spacing:0.2em; "
         "font-size:0.8rem; margin-bottom:1.2rem;'>"
-        f"Sabiduría {sab} · Fe {fe} · Aciertos {aciertos}/{len(PREGUNTAS)} · "
-        f"Fallos {st.session_state['fallos']}/{len(PREGUNTAS)} · "
-        f"Restantes {st.session_state['preguntas_restantes']}</div>",
+        f"Sabiduría {sab} · Fe {fe} · Aciertos {aciertos}/{total} · "
+        f"Fallos {st.session_state['fallos']}/{total} · "
+        f"Sin examinar {st.session_state['preguntas_restantes']}</div>",
         unsafe_allow_html=True,
     )
 
     barra_atributos()
     st.write("")
 
-    # Retrato del maestro, centrado y con ancho contenido.
-    try:
-        col_izq, col_cen, col_der = st.columns([1, 2, 1])
-        with col_cen:
-            imagen_enmarcada(IMAGEN_FINAL)
-        st.write("")
-    except Exception:
-        pass
+    imagen(IMAGEN_FINAL, leyenda="El Maestro dicta sentencia", centrada=True)
+    st.write("")
 
     # ---- Cuatro desenlaces ----
     if fe <= 0:
@@ -621,11 +886,11 @@ def render_final():
         mensaje = "Has dudado demasiado. Regresa al convento a estudiar las Escrituras."
         clase = "fallo"
         adorno = "✝"
-    elif aciertos == len(PREGUNTAS):          # sab == 90 y fe == 100
+    elif aciertos == total:
         titulo = "APROBADO CON HONORES"
         mensaje = ("El maestro se pone en pie, con los ojos húmedos: «¡Magistral, Fray Julián! "
                    "En mis largos años de cátedra jamás vi tal dominio de la doctrina sagrada. "
-                   "Toma mi bendición y mi báculo; parte sin temor, pues la Verdad camina contigo».")
+                   "Toma mi bendición y mi báculo: parte sin temor, pues la Verdad camina contigo».")
         clase = "acierto honor"
         adorno = "✠ &nbsp; ✦ &nbsp; ✠"
     elif sab > 50:
@@ -657,8 +922,10 @@ def render_final():
         unsafe_allow_html=True,
     )
 
+    actas_del_examen()
+
     st.write("")
-    st.button("↻ Volver a empezar", use_container_width=True, on_click=reiniciar_partida)
+    boton("↻ Volver a empezar", on_click=reiniciar_partida, primario=True)
 
 
 # ----------------------------------------------------------------------
