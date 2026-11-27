@@ -1,4 +1,3 @@
-```python
 import base64
 
 import streamlit as st
@@ -615,4 +614,3 @@ elif st.session_state.pantalla == "examen":
     render_examen()
 else:
     render_final()
-```
