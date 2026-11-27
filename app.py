@@ -7,8 +7,9 @@ import streamlit as st
 
 # ======================================================================
 #  EL DEBATE DE SALAMANCA  ·  RPG de texto teológico (año 1499)
-#  v3 · pool de 6 disputas · 3 al azar por partida · opciones barajadas
-#       compatibilidad de API · caché · accesibilidad · 4 desenlaces
+#  v5 · pool de 6 disputas · 3 al azar por partida · opciones barajadas
+#       barra de atributos sticky (contenedor con key) · DOM limpio
+#       cachés de módulo documentadas · TTL en la sonda de archivos
 # ======================================================================
 
 st.set_page_config(
@@ -45,7 +46,7 @@ CSS = """
 .block-container {
     max-width: 880px;
     padding-top: 2rem;
-    padding-bottom: 4rem;
+    padding-bottom: 6rem !important;   /* colchón inferior: la última opción nunca se corta */
 }
 
 h1, h2, h3, h4, h5, h6 {
@@ -214,8 +215,14 @@ div[data-testid="stImage"] { margin: 0 auto; }
 }
 
 /* ---------- Puntos de preguntas restantes ---------- */
-.puntos { display: block; text-align: center; color: #e0b95f; font-size: 0.95rem;
-          letter-spacing: 0.4em; margin: -0.1rem 0 0.3rem 0; }
+.puntos {
+    display: block;
+    text-align: center;
+    color: #e0b95f;
+    font-size: 0.95rem;
+    letter-spacing: 0.4em;
+    margin: -0.1rem 0 0.3rem 0;
+}
 
 .aviso-ultima {
     text-align: center;
@@ -228,6 +235,46 @@ div[data-testid="stImage"] { margin: 0 auto; }
 .actas { margin: 0.35rem 0 0 0; padding: 0; }
 .actas p { margin: 0.18rem 0; text-align: left; font-size: 0.98rem; }
 
+/* ---------- Barra de atributos FIJA (sticky) ----------
+   El elemento pegado es el CONTENEDOR con clave `barra_atributos`
+   (st.container(key=...) → [data-testid="stKey_barra_atributos"]).
+   Es el único nodo que envuelve de verdad las etiquetas y las dos barras,
+   así que no hace falta ningún <div> interior (se eliminó: sólo añadía ruido
+   al DOM). `top` controla la separación respecto al borde superior. */
+[data-testid="stKey_barra_atributos"] {
+    position: -webkit-sticky;
+    position: sticky;
+    top: 0.35rem;
+    z-index: 999;
+    background: rgba(18, 13, 8, 0.88);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 0.75rem 0.6rem 0.5rem 0.6rem;
+    border-bottom: 1px solid #4a3619;
+    border-radius: 0 0 8px 8px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+/* ---------- Limpieza de la interfaz de Streamlit ---------- */
+#MainMenu { visibility: hidden; }
+footer { visibility: hidden; }
+header { visibility: hidden; }
+div[data-testid="stStatusWidget"] { display: none !important; }
+[data-testid="stToolbar"] { display: none !important; }
+
+/* ---------- Ajustes para móvil ---------- */
+@media (max-width: 640px) {
+    .block-container { padding-bottom: 5rem !important; }
+    [data-testid="stKey_barra_atributos"] {
+        top: 0;
+        padding: 0.55rem 0.35rem 0.4rem 0.35rem;
+    }
+    .atributo { font-size: 0.78rem; letter-spacing: 0.06em; }
+    .cifra { font-size: 0.85rem; }
+    .pregunta-texto { font-size: 1.08rem; }
+    div.stButton > button { font-size: 0.92rem; }
+}
+
 /* ---------- Movimiento reducido ---------- */
 @media (prefers-reduced-motion: reduce) {
     * { animation: none !important; transition: none !important; }
@@ -238,10 +285,15 @@ div[data-testid="stImage"] { margin: 0 auto; }
 st.markdown(CSS, unsafe_allow_html=True)
 
 # ----------------------------------------------------------------------
-#  COMPATIBILIDAD DE API (width / use_container_width · type / kind)
+#  COMPATIBILIDAD DE API
+#  Estas tres variables son cachés de MÓDULO: viven entre reruns del mismo
+#  proceso (no entre reinicios del servidor). Es lo deseable aquí —la API
+#  de Streamlit no cambia a mitad de sesión— pero conviene tenerlo presente
+#  si algún día se refactoriza a un helper o se prueba con runOnSave.
 # ----------------------------------------------------------------------
 _IMG_KW: dict | None = None
 _BTN_KW: dict | None = None
+_STICKY_KEY: bool | None = None
 
 
 def _parametros(func) -> set:
@@ -273,8 +325,7 @@ def kwargs_boton() -> tuple[dict, str]:
         ancho = ({"width": "stretch"} if "width" in p
                  else {"use_container_width": True} if "use_container_width" in p
                  else {})
-        estilo = "type" if "type" in p else "kind"
-        _BTN_KW = (ancho, estilo)
+        _BTN_KW = (ancho, "type" if "type" in p else "kind")
     ancho, estilo = _BTN_KW
     return dict(ancho), estilo
 
@@ -282,11 +333,22 @@ def kwargs_boton() -> tuple[dict, str]:
 def boton(label: str, *, key: str | None = None, on_click=None, args=None,
           primario: bool = False):
     ancho, estilo = kwargs_boton()
-    kwargs = {"on_click": on_click, args: args, estilo: "primary" if primario else "secondary"}
-    kwargs = {"on_click": on_click, "args": args, estilo: "primary" if primario else "secondary"}
+    kwargs = {
+        "on_click": on_click,
+        "args": args,
+        estilo: "primary" if primario else "secondary",
+    }
     if key is not None:
         kwargs["key"] = key
     return st.button(label, **ancho, **kwargs)
+
+
+def _soporta_container_key() -> bool:
+    """`st.container(key=...)` existe desde Streamlit 1.39 (permite CSS por clave)."""
+    global _STICKY_KEY
+    if _STICKY_KEY is None:
+        _STICKY_KEY = "key" in _parametros(st.container)
+    return _STICKY_KEY
 
 
 # ----------------------------------------------------------------------
@@ -294,12 +356,17 @@ def boton(label: str, *, key: str | None = None, on_click=None, args=None,
 # ----------------------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def _b64_imagen(ruta: str) -> str:
+    """Codificación base64 cacheada: sólo se lee el disco una vez por archivo."""
     with open(ruta, "rb") as f:
         return base64.b64encode(f.read()).decode()
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, ttl=60)
 def _existe(ruta: str | None) -> bool:
+    """
+    Sonda de archivo con TTL de 60 s: barata en producción y, a la vez,
+    permite añadir una imagen en caliente durante el desarrollo sin reiniciar.
+    """
     return bool(ruta) and os.path.isfile(ruta)
 
 
@@ -315,17 +382,19 @@ def imagen(ruta: str | None, *, leyenda: str | None = None, centrada: bool = Fal
     ruta_ok = _ruta_utilizable(ruta)
     if not ruta_ok:
         return
-    dibujar = lambda: st.image(ruta_ok, **kwargs_imagen())
+
+    def dibujar():
+        st.image(ruta_ok, **kwargs_imagen())
+
     if centrada:
-        izq, cen, der = st.columns([1, 2, 1])
+        _izq, cen, _der = st.columns([1, 2, 1])
         with cen:
             dibujar()
     else:
         dibujar()
+
     if leyenda:
-        st.markdown(
-            f"<div class='leyenda'>{leyenda}</div>", unsafe_allow_html=True
-        )
+        st.markdown(f"<div class='leyenda'>{leyenda}</div>", unsafe_allow_html=True)
 
 
 def fondo_pantalla_inicio():
@@ -646,22 +715,54 @@ def responder(indice_opcion: int):
 # ----------------------------------------------------------------------
 #  COMPONENTES
 # ----------------------------------------------------------------------
+def consumir_toast():
+    """
+    Muestra el micro-feedback pendiente y lo limpia.
+    Se llama UNA vez por rerun desde el enrutador (antes de pintar la pantalla),
+    de modo que el aviso aparece justo al responder —nunca al navegar— y no se
+    pierde si la jugada termina la partida y la pantalla siguiente es el final.
+    """
+    if st.session_state.get("toast"):
+        st.toast(st.session_state["toast"],
+                 icon=st.session_state.get("toast_icon") or "📜")
+        st.session_state["toast"] = None
+        st.session_state["toast_icon"] = None
+
+
 def barra_atributos():
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown("<span class='atributo'>📜 Sabiduría</span>", unsafe_allow_html=True)
-        st.progress(min(max(st.session_state["sabiduria"], 0), 100) / 100)
-        st.markdown(
-            f"<div class='cifra'>{st.session_state['sabiduria']} / 100</div>",
-            unsafe_allow_html=True,
-        )
-    with c2:
-        st.markdown("<span class='atributo'>✝ Fe</span>", unsafe_allow_html=True)
-        st.progress(min(max(st.session_state["fe"], 0), 100) / 100)
-        st.markdown(
-            f"<div class='cifra'>{st.session_state['fe']} / 100</div>",
-            unsafe_allow_html=True,
-        )
+    """
+    Barra fija superior (sticky) con Sabiduría y Fe.
+
+    Lo que se pega es el contenedor con clave `barra_atributos`, no un <div>
+    interno: las columnas de Streamlit se renderizan como hermanos del markdown,
+    así que un div suelto nunca las envolvía. Sin div interior el DOM queda
+    limpio y el `top` lo controla la regla [data-testid="stKey_barra_atributos"].
+    En Streamlit < 1.39 (sin `key=` en st.container) la barra simplemente no se
+    fija: el juego sigue funcionando igual.
+    """
+    contenedor = (
+        st.container(key="barra_atributos")
+        if _soporta_container_key()
+        else st.container()
+    )
+
+    with contenedor:
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("<span class='atributo'>📜 Sabiduría</span>",
+                        unsafe_allow_html=True)
+            st.progress(min(max(st.session_state["sabiduria"], 0), 100) / 100)
+            st.markdown(
+                f"<div class='cifra'>{st.session_state['sabiduria']} / 100</div>",
+                unsafe_allow_html=True,
+            )
+        with c2:
+            st.markdown("<span class='atributo'>✝ Fe</span>", unsafe_allow_html=True)
+            st.progress(min(max(st.session_state["fe"], 0), 100) / 100)
+            st.markdown(
+                f"<div class='cifra'>{st.session_state['fe']} / 100</div>",
+                unsafe_allow_html=True,
+            )
 
 
 def puntos_restantes():
@@ -766,13 +867,6 @@ def render_examen():
     indice = st.session_state["indice"]
     partida = st.session_state["partida_preguntas"]
 
-    # Micro-feedback tipográfico (una sola vez por jugada).
-    if st.session_state.get("toast"):
-        st.toast(st.session_state["toast"],
-                 icon=st.session_state.get("toast_icon") or "📜")
-        st.session_state["toast"] = None
-        st.session_state["toast_icon"] = None
-
     if indice >= len(partida):
         st.session_state["pantalla"] = "final"
         st.rerun()
@@ -826,11 +920,9 @@ def render_examen():
     else:
         render_resultado()
         st.write("")
-        if st.session_state["fe"] <= 0:
-            boton("⚖  Recibir el juicio del maestro",
-                  on_click=siguiente_pregunta, primario=True)
-        elif st.session_state["preguntas_restantes"] == 0:
-            boton("⚖  Recibir el juicio del maestro",
+        if (st.session_state["fe"] <= 0
+                or st.session_state["preguntas_restantes"] == 0):
+            boton("✦  Recibir el juicio del maestro",
                   on_click=siguiente_pregunta, primario=True)
         else:
             boton("➜ Continuar", on_click=siguiente_pregunta, primario=True)
@@ -931,6 +1023,8 @@ def render_final():
 # ----------------------------------------------------------------------
 #  ENRUTADOR PRINCIPAL
 # ----------------------------------------------------------------------
+consumir_toast()          # micro-feedback: una vez por rerun, justo tras responder
+
 if st.session_state["pantalla"] == "inicio":
     render_inicio()
 elif st.session_state["pantalla"] == "examen":
