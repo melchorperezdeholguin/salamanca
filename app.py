@@ -1,3 +1,5 @@
+```python
+import base64
 
 import streamlit as st
 
@@ -158,10 +160,70 @@ div[data-testid="stProgress"] div[role="progressbar"] {
     color: #f0d59a;
     font-size: 0.95rem;
 }
+
+/* ---------- Imágenes enmarcadas ---------- */
+.marco-img img {
+    border: 1px solid #6d5228 !important;
+    border-radius: 5px !important;
+    filter: brightness(0.82) sepia(0.18) contrast(1.05) saturate(0.9);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+}
 </style>
 """
 
 st.markdown(CSS, unsafe_allow_html=True)
+
+# ----------------------------------------------------------------------
+#  RECURSOS GRÁFICOS · imágenes subidas a la raíz del repositorio
+# ----------------------------------------------------------------------
+IMAGENES_PREGUNTA = {
+    0: "hereje.jpg",       # I · La Santísima Trinidad
+    1: "eucaristia.jpg",   # II · La Sagrada Eucaristía
+    2: None,               # III · La Autoridad de la Iglesia (sin imagen)
+}
+
+IMAGEN_INICIO = "salamanca.jpg"
+IMAGEN_FINAL = "maestro.jpg"
+
+
+def _b64_imagen(ruta: str) -> str:
+    """Devuelve la imagen local codificada en base64 (para CSS)."""
+    with open(ruta, "rb") as f:
+        return base64.b64encode(f.read()).decode()
+
+
+def fondo_pantalla_inicio():
+    """
+    Pinta `salamanca.jpg` como fondo a pantalla completa con un filtro oscuro
+    para que el texto dorado del pergamino siga siendo legible.
+    Si el archivo no existe, cae de forma segura a `st.image`.
+    """
+    try:
+        data = _b64_imagen(IMAGEN_INICIO)
+    except Exception:
+        try:
+            st.image(IMAGEN_INICIO, use_container_width=True)
+        except Exception:
+            pass
+        return
+
+    st.markdown(
+        f"""
+        <style>
+        .stApp {{
+            background-image:
+                linear-gradient(rgba(10, 6, 3, 0.72), rgba(10, 6, 3, 0.88)),
+                url("data:image/jpeg;base64,{data}") !important;
+            background-size: cover !important;
+            background-position: center !important;
+            background-attachment: fixed !important;
+            background-repeat: no-repeat !important;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
 
 # ----------------------------------------------------------------------
 #  BANCO DE PREGUNTAS · Apologética de nivel medio
@@ -327,6 +389,9 @@ def barra_atributos():
 
 
 def render_inicio():
+    # 1) Fondo a pantalla completa con salamanca.jpg + filtro oscuro
+    fondo_pantalla_inicio()
+
     st.markdown(
         "<div style='text-align:center; font-family:Cinzel,serif; font-size:0.78rem; "
         "letter-spacing:0.35em; color:#8a6a33; margin-bottom:0.2rem;'>"
@@ -433,6 +498,17 @@ def render_examen():
         unsafe_allow_html=True,
     )
 
+    # 2) Imagen temática según la pregunta actual
+    ruta_img = IMAGENES_PREGUNTA.get(indice)
+    if ruta_img:
+        try:
+            st.markdown("<div class='marco-img'>", unsafe_allow_html=True)
+            st.image(ruta_img, use_container_width=True)
+            st.markdown("</div>", unsafe_allow_html=True)
+        except Exception:
+            # Si la imagen no se encuentra, dejamos el espacio vacío sin romper el juego
+            pass
+
     st.write("")
 
     if st.session_state.resultado is not None:
@@ -481,6 +557,17 @@ def render_final():
     barra_atributos()
     st.write("")
 
+    # 3) maestro.jpg centrada y con ancho máximo antes del veredicto
+    try:
+        col_izq, col_cen, col_der = st.columns([1, 2, 1])
+        with col_cen:
+            st.markdown("<div class='marco-img'>", unsafe_allow_html=True)
+            st.image(IMAGEN_FINAL, use_container_width=True)
+            st.markdown("</div>", unsafe_allow_html=True)
+        st.write("")
+    except Exception:
+        pass
+
     if fe <= 0:
         titulo = "HAS PERDIDO LA FE"
         mensaje = "Has dudado demasiado. Regresa al convento a estudiar las Escrituras."
@@ -528,3 +615,4 @@ elif st.session_state.pantalla == "examen":
     render_examen()
 else:
     render_final()
+```
