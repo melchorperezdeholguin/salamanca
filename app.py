@@ -2,14 +2,14 @@ import base64
 import inspect
 import os
 import random
+from pathlib import Path
 
 import streamlit as st
 
 # ======================================================================
 #  EL DEBATE DE SALAMANCA  ·  RPG de texto teológico (año 1499)
-#  v5 · pool de 6 disputas · 3 al azar por partida · opciones barajadas
-#       barra de atributos sticky (contenedor con key) · DOM limpio
-#       cachés de módulo documentadas · TTL en la sonda de archivos
+#  v6 · pool de 6 disputas · 3 al azar · opciones barajadas
+#       barra sticky · soundtrack en bucle continuo · cachés con TTL
 # ======================================================================
 
 st.set_page_config(
@@ -27,6 +27,19 @@ PREGUNTAS_POR_PARTIDA = 3
 IMAGEN_INICIO = "salamanca.jpg"    # fondo a pantalla completa
 IMAGEN_FINAL = "maestro.jpg"       # veredicto del maestro
 IMAGEN_FUERA = "maestro.jpg"       # comodín si falta la imagen de una disputa
+
+CARPETA_SONIDO = "sounds"                 # carpeta del soundtrack
+ARCHIVO_SONIDO = "soundtrack.mp3"         # pista principal
+SONIDO_AUTOSTART = True                   # arranca tras el primer clic del jugador
+SONIDO_BUCLE = True                       # el claustro nunca queda en silencio
+
+FORMATOS_AUDIO = {
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".flac": "audio/flac",
+}
 
 # ----------------------------------------------------------------------
 #  ESTILO · pergamino medieval, tinta dorada, noche de Salamanca
@@ -214,6 +227,16 @@ div[data-testid="stImage"] { margin: 0 auto; }
     margin: 0.35rem 0 0.2rem 0;
 }
 
+/* ---------- Reproductor del soundtrack ---------- */
+div[data-testid="stAudio"] {
+    background: rgba(18, 13, 8, 0.70);
+    border: 1px solid #4a3619;
+    border-radius: 6px;
+    padding: 0.35rem 0.5rem;
+    margin: 0.2rem 0 0.6rem 0;
+}
+div[data-testid="stAudio"] audio { width: 100%; }
+
 /* ---------- Puntos de preguntas restantes ---------- */
 .puntos {
     display: block;
@@ -286,13 +309,14 @@ st.markdown(CSS, unsafe_allow_html=True)
 
 # ----------------------------------------------------------------------
 #  COMPATIBILIDAD DE API
-#  Estas tres variables son cachés de MÓDULO: viven entre reruns del mismo
+#  Estas variables son cachés de MÓDULO: viven entre reruns del mismo
 #  proceso (no entre reinicios del servidor). Es lo deseable aquí —la API
 #  de Streamlit no cambia a mitad de sesión— pero conviene tenerlo presente
 #  si algún día se refactoriza a un helper o se prueba con runOnSave.
 # ----------------------------------------------------------------------
 _IMG_KW: dict | None = None
 _BTN_KW: dict | None = None
+_AUD_KW: dict | None = None
 _STICKY_KEY: bool | None = None
 
 
@@ -330,6 +354,23 @@ def kwargs_boton() -> tuple[dict, str]:
     return dict(ancho), estilo
 
 
+def kwargs_audio() -> dict:
+    """
+    `autoplay` existe desde 1.10 y `loop` desde 1.28: se detectan por
+    introspección para no reventar en versiones antiguas.
+    """
+    global _AUD_KW
+    if _AUD_KW is None:
+        p = _parametros(st.audio)
+        kw = {"format": None}
+        if "autoplay" in p and SONIDO_AUTOSTART:
+            kw["autoplay"] = True
+        if "loop" in p and SONIDO_BUCLE:
+            kw["loop"] = True
+        _AUD_KW = kw
+    return dict(_AUD_KW)
+
+
 def boton(label: str, *, key: str | None = None, on_click=None, args=None,
           primario: bool = False):
     ancho, estilo = kwargs_boton()
@@ -352,7 +393,7 @@ def _soporta_container_key() -> bool:
 
 
 # ----------------------------------------------------------------------
-#  RECURSOS GRÁFICOS
+#  RECURSOS GRÁFICOS Y SONOROS
 # ----------------------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def _b64_imagen(ruta: str) -> str:
@@ -365,9 +406,56 @@ def _b64_imagen(ruta: str) -> str:
 def _existe(ruta: str | None) -> bool:
     """
     Sonda de archivo con TTL de 60 s: barata en producción y, a la vez,
-    permite añadir una imagen en caliente durante el desarrollo sin reiniciar.
+    permite añadir una imagen o una pista en caliente sin reiniciar.
     """
-    return bool(ruta) and os.path.isfile(ruta)
+    try:
+        return bool(ruta) and os.path.isfile(ruta)
+    except (OSError, ValueError):
+        return False
+
+
+@st.cache_data(show_spinner=False, ttl=60)
+def _cargar_audio(ruta: str) -> bytes:
+    """
+    Lee la pista con `with` (el descriptor se cierra siempre: nada de fugas
+    de ficheros en cada rerun) y cachea los bytes para no releer el disco.
+    """
+    with open(ruta, "rb") as f:
+        return f.read()
+
+
+@st.cache_data(show_spinner=False, ttl=60)
+def _ruta_audio() -> str | None:
+    """
+    Localiza el soundtrack. Busca por nombre en `sounds/` y, si no, toma
+    cualquier audio que haya en esa carpeta. Las rutas se resuelven contra
+    la carpeta del script (no contra el CWD), para que funcione igual en
+    local y en Streamlit Cloud. Devuelve None si no hay nada: el juego
+    sigue funcionando en silencio.
+    """
+    base = Path(__file__).resolve().parent
+    raices = [base / CARPETA_SONIDO, Path(CARPETA_SONIDO), base]
+
+    for raiz in raices:
+        candidato = raiz / ARCHIVO_SONIDO
+        if _existe(str(candidato)):
+            return str(candidato)
+
+    for raiz in raices[:2]:
+        try:
+            if not raiz.is_dir():
+                continue
+            for ext in FORMATOS_AUDIO:
+                for pista in sorted(raiz.glob(f"*{ext}")):
+                    if pista.is_file():
+                        return str(pista)
+        except OSError:
+            continue
+    return None
+
+
+def _formato_audio(ruta: str) -> str:
+    return FORMATOS_AUDIO.get(Path(ruta).suffix.lower(), "audio/mpeg")
 
 
 def _ruta_utilizable(ruta: str | None) -> str | None:
@@ -419,6 +507,43 @@ def fondo_pantalla_inicio():
         }}
         </style>
         """,
+        unsafe_allow_html=True,
+    )
+
+
+def musica_de_fondo(slot=None):
+    """
+    Soundtrack en bucle, UNA sola vez por sesión.
+
+    No se llama dentro de `render_examen()` a propósito: `st.audio` dentro de
+    una pantalla se recrea en cada rerun (cada respuesta, cada "Continuar") y
+    la música saltaría al segundo 0 una y otra vez. Aquí el reproductor vive
+    en un `st.empty()` de posición FIJA (lo crea el enrutador antes de pintar
+    la pantalla), y sólo se escribe en él la primera vez: en los reruns
+    siguientes el hueco conserva su contenido y la pista sigue sonando sin
+    cortes, de la cátedra al veredicto del maestro.
+
+    Si `slot` es None (p. ej. desde otra pantalla), se usa `st` directamente.
+    """
+    destino = slot if slot is not None else st
+
+    if st.session_state.get("sonido_iniciado"):
+        return
+    st.session_state["sonido_iniciado"] = True
+
+    ruta = _ruta_audio()
+    if not ruta:
+        return
+    try:
+        datos = _cargar_audio(ruta)
+    except Exception:
+        return
+
+    kw = kwargs_audio()
+    kw["format"] = _formato_audio(ruta)
+    destino.audio(datos, **kw)
+    destino.markdown(
+        "<div class='leyenda'>♪ &nbsp;Canto de las Escuelas</div>",
         unsafe_allow_html=True,
     )
 
@@ -619,6 +744,11 @@ for _clave, _valor in DEFAULTS.items():
 
 if st.session_state["historial"] is None:
     st.session_state["historial"] = []
+
+# Fuera de DEFAULTS a propósito: `reiniciar_partida()` NO toca esta clave,
+# así la música no se reinicia al volver a empezar.
+if "sonido_iniciado" not in st.session_state:
+    st.session_state["sonido_iniciado"] = False
 
 
 def _construir_partida() -> list[dict]:
@@ -882,6 +1012,10 @@ def render_examen():
     st.write("")
     barra_atributos()
 
+    # El soundtrack NO va aquí: lo gestiona el enrutador con `musica_de_fondo()`
+    # (ver la nota en su docstring). Ponerlo en esta función reiniciaría la
+    # pista en cada respuesta y en cada "Continuar".
+
     st.markdown(
         f"<p style='text-align:center; letter-spacing:0.25em; color:#a08a63; "
         f"font-size:0.82rem; margin-top:0.4rem;'>DISPUTA {indice + 1} DE {len(partida)}"
@@ -1023,7 +1157,13 @@ def render_final():
 # ----------------------------------------------------------------------
 #  ENRUTADOR PRINCIPAL
 # ----------------------------------------------------------------------
-consumir_toast()          # micro-feedback: una vez por rerun, justo tras responder
+consumir_toast()      # micro-feedback: una vez por rerun, justo tras responder
+
+# Hueco FIJO para el soundtrack: se crea en la misma posición en cada rerun y
+# sólo se rellena la primera vez, así la música suena sin cortes en todas las
+# pantallas (inicio → examen → juicio) y no se reinicia al responder.
+slot_audio = st.empty()
+musica_de_fondo(slot_audio)
 
 if st.session_state["pantalla"] == "inicio":
     render_inicio()
