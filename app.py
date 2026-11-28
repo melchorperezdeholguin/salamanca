@@ -2,14 +2,13 @@ import base64
 import inspect
 import os
 import random
-from pathlib import Path
 
 import streamlit as st
 
 # ======================================================================
 #  EL DEBATE DE SALAMANCA  ·  RPG de texto teológico (año 1499)
-#  v6 · pool de 6 disputas · 3 al azar · opciones barajadas
-#       barra sticky · soundtrack en bucle continuo · cachés con TTL
+#  v7 · pool de 6 disputas · 3 al azar · opciones barajadas
+#       barra sticky · soundtrack vía GitHub Raw (HTML5 nativo)
 # ======================================================================
 
 st.set_page_config(
@@ -28,18 +27,16 @@ IMAGEN_INICIO = "salamanca.jpg"    # fondo a pantalla completa
 IMAGEN_FINAL = "maestro.jpg"       # veredicto del maestro
 IMAGEN_FUERA = "maestro.jpg"       # comodín si falta la imagen de una disputa
 
-CARPETA_SONIDO = "sounds"                 # carpeta del soundtrack
-ARCHIVO_SONIDO = "soundtrack.mp3"         # pista principal
-SONIDO_AUTOSTART = True                   # arranca tras el primer clic del jugador
-SONIDO_BUCLE = True                       # el claustro nunca queda en silencio
+# ----------------------------------------------------------------------
+#  CONFIGURACIÓN DE SONIDO (NUEVO MÉTODO ROBUSTO · GitHub Raw)
+# ----------------------------------------------------------------------
+# URL RAW directa al archivo en la raíz del repositorio.
+# '/raw/' devuelve los bytes del MP3 puro; '/blob/' devolvería HTML.
+URL_SOUNDTRACK_RAW = "https://github.com/melchorperezdeholguin/salamanca/raw/main/soundtrack.mp3"
 
-FORMATOS_AUDIO = {
-    ".mp3": "audio/mpeg",
-    ".wav": "audio/wav",
-    ".ogg": "audio/ogg",
-    ".m4a": "audio/mp4",
-    ".flac": "audio/flac",
-}
+SONIDO_AUTOSTART = False  # El navegador bloquea autoplay sin interacción previa.
+                          # El jugador pulsa Play manualmente una sola vez.
+SONIDO_BUCLE = True
 
 # ----------------------------------------------------------------------
 #  ESTILO · pergamino medieval, tinta dorada, noche de Salamanca
@@ -59,7 +56,7 @@ CSS = """
 .block-container {
     max-width: 880px;
     padding-top: 2rem;
-    padding-bottom: 6rem !important;   /* colchón inferior: la última opción nunca se corta */
+    padding-bottom: 6rem !important;
 }
 
 h1, h2, h3, h4, h5, h6 {
@@ -100,7 +97,7 @@ h1, h2, h3, h4, h5, h6 {
 
 .firma {
     text-align: right;
-    color: #a8905e;            /* WCAG AA */
+    color: #a8905e;
     font-size: 0.86rem;
     letter-spacing: 0.06em;
     margin-top: 0.9rem;
@@ -227,16 +224,6 @@ div[data-testid="stImage"] { margin: 0 auto; }
     margin: 0.35rem 0 0.2rem 0;
 }
 
-/* ---------- Reproductor del soundtrack ---------- */
-div[data-testid="stAudio"] {
-    background: rgba(18, 13, 8, 0.70);
-    border: 1px solid #4a3619;
-    border-radius: 6px;
-    padding: 0.35rem 0.5rem;
-    margin: 0.2rem 0 0.6rem 0;
-}
-div[data-testid="stAudio"] audio { width: 100%; }
-
 /* ---------- Puntos de preguntas restantes ---------- */
 .puntos {
     display: block;
@@ -258,12 +245,7 @@ div[data-testid="stAudio"] audio { width: 100%; }
 .actas { margin: 0.35rem 0 0 0; padding: 0; }
 .actas p { margin: 0.18rem 0; text-align: left; font-size: 0.98rem; }
 
-/* ---------- Barra de atributos FIJA (sticky) ----------
-   El elemento pegado es el CONTENEDOR con clave `barra_atributos`
-   (st.container(key=...) → [data-testid="stKey_barra_atributos"]).
-   Es el único nodo que envuelve de verdad las etiquetas y las dos barras,
-   así que no hace falta ningún <div> interior (se eliminó: sólo añadía ruido
-   al DOM). `top` controla la separación respecto al borde superior. */
+/* ---------- Barra de atributos FIJA (sticky) ---------- */
 [data-testid="stKey_barra_atributos"] {
     position: -webkit-sticky;
     position: sticky;
@@ -309,14 +291,9 @@ st.markdown(CSS, unsafe_allow_html=True)
 
 # ----------------------------------------------------------------------
 #  COMPATIBILIDAD DE API
-#  Estas variables son cachés de MÓDULO: viven entre reruns del mismo
-#  proceso (no entre reinicios del servidor). Es lo deseable aquí —la API
-#  de Streamlit no cambia a mitad de sesión— pero conviene tenerlo presente
-#  si algún día se refactoriza a un helper o se prueba con runOnSave.
 # ----------------------------------------------------------------------
 _IMG_KW: dict | None = None
 _BTN_KW: dict | None = None
-_AUD_KW: dict | None = None
 _STICKY_KEY: bool | None = None
 
 
@@ -328,7 +305,6 @@ def _parametros(func) -> set:
 
 
 def kwargs_imagen() -> dict:
-    """`width='stretch'` en Streamlit moderno; `use_container_width` en versiones previas."""
     global _IMG_KW
     if _IMG_KW is None:
         p = _parametros(st.image)
@@ -342,7 +318,6 @@ def kwargs_imagen() -> dict:
 
 
 def kwargs_boton() -> tuple[dict, str]:
-    """Ancho del botón + nombre del parámetro de estilo (`type` o `kind`)."""
     global _BTN_KW
     if _BTN_KW is None:
         p = _parametros(st.button)
@@ -352,23 +327,6 @@ def kwargs_boton() -> tuple[dict, str]:
         _BTN_KW = (ancho, "type" if "type" in p else "kind")
     ancho, estilo = _BTN_KW
     return dict(ancho), estilo
-
-
-def kwargs_audio() -> dict:
-    """
-    `autoplay` existe desde 1.10 y `loop` desde 1.28: se detectan por
-    introspección para no reventar en versiones antiguas.
-    """
-    global _AUD_KW
-    if _AUD_KW is None:
-        p = _parametros(st.audio)
-        kw = {"format": None}
-        if "autoplay" in p and SONIDO_AUTOSTART:
-            kw["autoplay"] = True
-        if "loop" in p and SONIDO_BUCLE:
-            kw["loop"] = True
-        _AUD_KW = kw
-    return dict(_AUD_KW)
 
 
 def boton(label: str, *, key: str | None = None, on_click=None, args=None,
@@ -385,7 +343,6 @@ def boton(label: str, *, key: str | None = None, on_click=None, args=None,
 
 
 def _soporta_container_key() -> bool:
-    """`st.container(key=...)` existe desde Streamlit 1.39 (permite CSS por clave)."""
     global _STICKY_KEY
     if _STICKY_KEY is None:
         _STICKY_KEY = "key" in _parametros(st.container)
@@ -393,80 +350,29 @@ def _soporta_container_key() -> bool:
 
 
 # ----------------------------------------------------------------------
-#  RECURSOS GRÁFICOS Y SONOROS
+#  RECURSOS GRÁFICOS
 # ----------------------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def _b64_imagen(ruta: str) -> str:
-    """Codificación base64 cacheada: sólo se lee el disco una vez por archivo."""
     with open(ruta, "rb") as f:
         return base64.b64encode(f.read()).decode()
 
 
 @st.cache_data(show_spinner=False, ttl=60)
 def _existe(ruta: str | None) -> bool:
-    """
-    Sonda de archivo con TTL de 60 s: barata en producción y, a la vez,
-    permite añadir una imagen o una pista en caliente sin reiniciar.
-    """
     try:
         return bool(ruta) and os.path.isfile(ruta)
     except (OSError, ValueError):
         return False
 
 
-@st.cache_data(show_spinner=False, ttl=60)
-def _cargar_audio(ruta: str) -> bytes:
-    """
-    Lee la pista con `with` (el descriptor se cierra siempre: nada de fugas
-    de ficheros en cada rerun) y cachea los bytes para no releer el disco.
-    """
-    with open(ruta, "rb") as f:
-        return f.read()
-
-
-@st.cache_data(show_spinner=False, ttl=60)
-def _ruta_audio() -> str | None:
-    """
-    Localiza el soundtrack. Busca por nombre en `sounds/` y, si no, toma
-    cualquier audio que haya en esa carpeta. Las rutas se resuelven contra
-    la carpeta del script (no contra el CWD), para que funcione igual en
-    local y en Streamlit Cloud. Devuelve None si no hay nada: el juego
-    sigue funcionando en silencio.
-    """
-    base = Path(__file__).resolve().parent
-    raices = [base / CARPETA_SONIDO, Path(CARPETA_SONIDO), base]
-
-    for raiz in raices:
-        candidato = raiz / ARCHIVO_SONIDO
-        if _existe(str(candidato)):
-            return str(candidato)
-
-    for raiz in raices[:2]:
-        try:
-            if not raiz.is_dir():
-                continue
-            for ext in FORMATOS_AUDIO:
-                for pista in sorted(raiz.glob(f"*{ext}")):
-                    if pista.is_file():
-                        return str(pista)
-        except OSError:
-            continue
-    return None
-
-
-def _formato_audio(ruta: str) -> str:
-    return FORMATOS_AUDIO.get(Path(ruta).suffix.lower(), "audio/mpeg")
-
-
 def _ruta_utilizable(ruta: str | None) -> str | None:
-    """Devuelve la imagen pedida o, si falta, el comodín (o None)."""
     if _existe(ruta):
         return ruta
     return IMAGEN_FUERA if _existe(IMAGEN_FUERA) else None
 
 
 def imagen(ruta: str | None, *, leyenda: str | None = None, centrada: bool = False):
-    """Dibuja una imagen enmarcada; silenciosa si no existe el archivo."""
     ruta_ok = _ruta_utilizable(ruta)
     if not ruta_ok:
         return
@@ -486,7 +392,6 @@ def imagen(ruta: str | None, *, leyenda: str | None = None, centrada: bool = Fal
 
 
 def fondo_pantalla_inicio():
-    """`salamanca.jpg` a pantalla completa con filtro oscuro para legibilidad."""
     if not _existe(IMAGEN_INICIO):
         return
     try:
@@ -511,47 +416,39 @@ def fondo_pantalla_inicio():
     )
 
 
+# ----------------------------------------------------------------------
+#  SONIDO · HTML5 nativo con URL RAW de GitHub
+# ----------------------------------------------------------------------
 def musica_de_fondo(slot=None):
     """
-    Soundtrack en bucle, UNA sola vez por sesión.
-
-    No se llama dentro de `render_examen()` a propósito: `st.audio` dentro de
-    una pantalla se recrea en cada rerun (cada respuesta, cada "Continuar") y
-    la música saltaría al segundo 0 una y otra vez. Aquí el reproductor vive
-    en un `st.empty()` de posición FIJA (lo crea el enrutador antes de pintar
-    la pantalla), y sólo se escribe en él la primera vez: en los reruns
-    siguientes el hueco conserva su contenido y la pista sigue sonando sin
-    cortes, de la cátedra al veredicto del maestro.
-
-    Si `slot` es None (p. ej. desde otra pantalla), se usa `st` directamente.
+    Inyecta un player HTML5 nativo usando la URL RAW de GitHub.
+    No depende de st.audio() ni de lectura de discos locales.
+    Se muestra una sola vez por sesión; el loop es gestionado por el navegador.
     """
     destino = slot if slot is not None else st
 
-    if st.session_state.get("sonido_iniciado"):
-        return
-    st.session_state["sonido_iniciado"] = True
+    if not st.session_state.get("audio_widget_mostrado"):
+        st.session_state["audio_widget_mostrado"] = True
 
-    ruta = _ruta_audio()
-    if not ruta:
-        return
-    try:
-        datos = _cargar_audio(ruta)
-    except Exception:
-        return
-
-    kw = kwargs_audio()
-    kw["format"] = _formato_audio(ruta)
-    destino.audio(datos, **kw)
-    destino.markdown(
-        "<div class='leyenda'>♪ &nbsp;Canto de las Escuelas</div>",
-        unsafe_allow_html=True,
-    )
+        html_player = f"""
+        <div style="margin-top: 10px; padding: 10px;
+                    background: rgba(0,0,0,0.35); border-radius: 8px;
+                    text-align: center; border: 1px solid #4a3619;">
+            <p style="color: #d9b45e; font-family: Cinzel, serif;
+                      font-size: 0.8rem; margin-bottom: 6px;
+                      letter-spacing: 0.2em;">♪ Canto de las Escuelas</p>
+            <audio controls loop preload="auto"
+                   style="width: 100%; max-width: 420px; height: 40px;">
+                <source src="{URL_SOUNDTRACK_RAW}" type="audio/mpeg">
+                Tu navegador no soporta audio HTML5.
+            </audio>
+        </div>
+        """
+        destino.markdown(html_player, unsafe_allow_html=True)
 
 
 # ----------------------------------------------------------------------
-#  RESPUESTAS CANÓNICAS (una sola fuente de verdad por disputa)
-#  Al reutilizar el MISMO objeto en `opciones` y `correcta_texto` queda
-#  imposible que el barajado rompa el remapeo.
+#  RESPUESTAS CANÓNICAS
 # ----------------------------------------------------------------------
 R_TRINIDAD = ("El Hijo es «consubstancial» (homoousios) al Padre: engendrado, no creado, "
               "verdadero Dios de verdadero Dios.")
@@ -745,26 +642,17 @@ for _clave, _valor in DEFAULTS.items():
 if st.session_state["historial"] is None:
     st.session_state["historial"] = []
 
-# Fuera de DEFAULTS a propósito: `reiniciar_partida()` NO toca esta clave,
-# así la música no se reinicia al volver a empezar.
-if "sonido_iniciado" not in st.session_state:
-    st.session_state["sonido_iniciado"] = False
+if "audio_widget_mostrado" not in st.session_state:
+    st.session_state["audio_widget_mostrado"] = False
 
 
 def _construir_partida() -> list[dict]:
-    """
-    Elige al azar PREGUNTAS_POR_PARTIDA disputas del pool y baraja sus opciones.
-    Cada pregunta devuelta lleva:
-      · 'opciones' barajadas
-      · 'correcta' remapeada a índice (int) dentro de las opciones barajadas
-    """
     total = min(PREGUNTAS_POR_PARTIDA, len(PREGUNTAS))
     partida = []
     for preg in random.sample(PREGUNTAS, total):
         opciones = list(preg["opciones"])
         correcta_texto = preg["correcta_texto"]
         random.shuffle(opciones)
-        # Salvaguarda: si el texto canónico no estuviera en la lista, no rompemos la partida.
         correcta_idx = next(
             (i for i, o in enumerate(opciones) if o == correcta_texto), 0
         )
@@ -807,7 +695,7 @@ def responder(indice_opcion: int):
 
     if indice_opcion == correcta:
         st.session_state["sabiduria"] = min(100, st.session_state["sabiduria"] + 30)
-        st.session_state["fe"] = min(100, st.session_state["fe"] + 5)   # respiro narrativo
+        st.session_state["fe"] = min(100, st.session_state["fe"] + 5)
         st.session_state["aciertos"] += 1
         st.session_state["resultado"] = {
             "tipo": "acierto",
@@ -820,7 +708,6 @@ def responder(indice_opcion: int):
             {"categoria": preg["categoria"], "acierto": True}
         )
     else:
-        # -35 calibrado: fallar las TRES preguntas agota la Fe (100 → 65 → 30 → 0).
         st.session_state["fe"] = max(0, st.session_state["fe"] - 35)
         st.session_state["fallos"] += 1
         st.session_state["resultado"] = {
@@ -838,20 +725,12 @@ def responder(indice_opcion: int):
     st.session_state["preguntas_restantes"] = max(
         0, st.session_state["preguntas_restantes"] - 1
     )
-    # No saltamos al final aquí: dejamos leer la explicación y el jugador
-    # pulsa "Continuar" (siguiente_pregunta decide el desenlace).
 
 
 # ----------------------------------------------------------------------
 #  COMPONENTES
 # ----------------------------------------------------------------------
 def consumir_toast():
-    """
-    Muestra el micro-feedback pendiente y lo limpia.
-    Se llama UNA vez por rerun desde el enrutador (antes de pintar la pantalla),
-    de modo que el aviso aparece justo al responder —nunca al navegar— y no se
-    pierde si la jugada termina la partida y la pantalla siguiente es el final.
-    """
     if st.session_state.get("toast"):
         st.toast(st.session_state["toast"],
                  icon=st.session_state.get("toast_icon") or "📜")
@@ -860,16 +739,6 @@ def consumir_toast():
 
 
 def barra_atributos():
-    """
-    Barra fija superior (sticky) con Sabiduría y Fe.
-
-    Lo que se pega es el contenedor con clave `barra_atributos`, no un <div>
-    interno: las columnas de Streamlit se renderizan como hermanos del markdown,
-    así que un div suelto nunca las envolvía. Sin div interior el DOM queda
-    limpio y el `top` lo controla la regla [data-testid="stKey_barra_atributos"].
-    En Streamlit < 1.39 (sin `key=` en st.container) la barra simplemente no se
-    fija: el juego sigue funcionando igual.
-    """
     contenedor = (
         st.container(key="barra_atributos")
         if _soporta_container_key()
@@ -1012,10 +881,6 @@ def render_examen():
     st.write("")
     barra_atributos()
 
-    # El soundtrack NO va aquí: lo gestiona el enrutador con `musica_de_fondo()`
-    # (ver la nota en su docstring). Ponerlo en esta función reiniciaría la
-    # pista en cada respuesta y en cada "Continuar".
-
     st.markdown(
         f"<p style='text-align:center; letter-spacing:0.25em; color:#a08a63; "
         f"font-size:0.82rem; margin-top:0.4rem;'>DISPUTA {indice + 1} DE {len(partida)}"
@@ -1106,7 +971,6 @@ def render_final():
     imagen(IMAGEN_FINAL, leyenda="El Maestro dicta sentencia", centrada=True)
     st.write("")
 
-    # ---- Cuatro desenlaces ----
     if fe <= 0:
         titulo = "HAS PERDIDO LA FE"
         mensaje = "Has dudado demasiado. Regresa al convento a estudiar las Escrituras."
@@ -1157,11 +1021,8 @@ def render_final():
 # ----------------------------------------------------------------------
 #  ENRUTADOR PRINCIPAL
 # ----------------------------------------------------------------------
-consumir_toast()      # micro-feedback: una vez por rerun, justo tras responder
+consumir_toast()
 
-# Hueco FIJO para el soundtrack: se crea en la misma posición en cada rerun y
-# sólo se rellena la primera vez, así la música suena sin cortes en todas las
-# pantallas (inicio → examen → juicio) y no se reinicia al responder.
 slot_audio = st.empty()
 musica_de_fondo(slot_audio)
 
