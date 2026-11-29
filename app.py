@@ -1,6 +1,3 @@
-Aquí tienes el código completo, corregido con tu URL real de audio (raw) y listo para copiar y pegar. Solo tienes que borrar todo lo que hay en tu app.py actual de GitHub y pegar este bloque.
-
-```python
 import base64
 import inspect
 import json
@@ -1246,12 +1243,3 @@ elif st.session_state["pantalla"] == "examen":
     render_examen()
 else:
     render_final()
-```
-
-Instrucciones finales:
-
-1. Copia todo este código.
-2. Ve a tu archivo app.py en GitHub y dale al lápiz para editar.
-3. Borra todo y pega esto.
-4. Dale a Commit changes.
-5. ¡Abre tu juego y disfruta de la experiencia completa con música! 🎵⚔️📜
