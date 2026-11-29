@@ -1,14 +1,18 @@
+Aquí tienes el código completo, corregido con tu URL real de audio (raw) y listo para copiar y pegar. Solo tienes que borrar todo lo que hay en tu app.py actual de GitHub y pegar este bloque.
+
+```python
 import base64
 import inspect
+import json
 import os
 import random
 
 import streamlit as st
 
 # ======================================================================
-#  EL DEBATE DE SALAMANCA  ·  RPG de texto teológico (año 1499)
-#  v7 · pool de 6 disputas · 3 al azar · opciones barajadas
-#       barra sticky · soundtrack vía GitHub Raw (HTML5 nativo)
+#  EL DEBATE DE SALAMANCA  ·  RPG de texto teológico
+#  v8 · pool de 10 disputas · 3 al azar · opciones barajadas
+#       racha de aciertos · música persistente · preguntas extra por JSON
 # ======================================================================
 
 st.set_page_config(
@@ -21,22 +25,44 @@ st.set_page_config(
 # ----------------------------------------------------------------------
 #  CONFIGURACIÓN
 # ----------------------------------------------------------------------
+ANIO = 1499                        # año de la ambientación (se muestra en romano)
 PREGUNTAS_POR_PARTIDA = 3
+
+SAB_ACIERTO = 30                   # sabiduría por acierto
+BONO_RACHA = 10                    # sabiduría extra desde el 2.º acierto seguido
+FE_ACIERTO = 5
+FE_FALLO = 35
 
 IMAGEN_INICIO = "salamanca.jpg"    # fondo a pantalla completa
 IMAGEN_FINAL = "maestro.jpg"       # veredicto del maestro
 IMAGEN_FUERA = "maestro.jpg"       # comodín si falta la imagen de una disputa
 
-# ----------------------------------------------------------------------
-#  CONFIGURACIÓN DE SONIDO (NUEVO MÉTODO ROBUSTO · GitHub Raw)
-# ----------------------------------------------------------------------
-# URL RAW directa al archivo en la raíz del repositorio.
-# '/raw/' devuelve los bytes del MP3 puro; '/blob/' devolvería HTML.
-URL_SOUNDTRACK_RAW = "https://github.com/melchorperezdeholguin/salamanca/raw/main/soundtrack.mp3"
+ARCHIVO_EXTRA = "preguntas_extra.json"   # opcional: más disputas sin tocar el código
 
-SONIDO_AUTOSTART = False  # El navegador bloquea autoplay sin interacción previa.
-                          # El jugador pulsa Play manualmente una sola vez.
+# ----------------------------------------------------------------------
+#  CONFIGURACIÓN DE SONIDO
+# ----------------------------------------------------------------------
+URL_SOUNDTRACK_RAW = (
+    "https://github.com/melchorperezdeholguin/salamanca/raw/main/soundtrack.mp3"
+)
+MODO_AUDIO = "html" # "html" o "streamlit"
 SONIDO_BUCLE = True
+
+# ----------------------------------------------------------------------
+#  UTILIDADES
+# ----------------------------------------------------------------------
+def a_romano(n: int) -> str:
+    tabla = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"),
+             (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"),
+             (5, "V"), (4, "IV"), (1, "I")]
+    salida = ""
+    for valor, letras in tabla:
+        while n >= valor:
+            salida += letras
+            n -= valor
+    return salida
+
+ANIO_ROMANO = a_romano(ANIO)
 
 # ----------------------------------------------------------------------
 #  ESTILO · pergamino medieval, tinta dorada, noche de Salamanca
@@ -241,6 +267,16 @@ div[data-testid="stImage"] { margin: 0 auto; }
     font-size: 0.8rem;
 }
 
+/* ---------- Racha ---------- */
+.racha {
+    text-align: center;
+    color: #f0d59a;
+    font-family: 'Cinzel', Georgia, serif;
+    letter-spacing: 0.22em;
+    font-size: 0.8rem;
+    margin: 0.1rem 0 0.4rem 0;
+}
+
 /* ---------- Actas del examen ---------- */
 .actas { margin: 0.35rem 0 0 0; padding: 0; }
 .actas p { margin: 0.18rem 0; text-align: left; font-size: 0.98rem; }
@@ -417,34 +453,37 @@ def fondo_pantalla_inicio():
 
 
 # ----------------------------------------------------------------------
-#  SONIDO · HTML5 nativo con URL RAW de GitHub
+#  SONIDO · se dibuja en CADA ejecución (idéntico → el navegador lo conserva)
 # ----------------------------------------------------------------------
-def musica_de_fondo(slot=None):
+def musica_de_fondo(slot):
     """
-    Inyecta un player HTML5 nativo usando la URL RAW de GitHub.
-    No depende de st.audio() ni de lectura de discos locales.
-    Se muestra una sola vez por sesión; el loop es gestionado por el navegador.
+    Streamlit borra de la pantalla lo que el script no vuelve a dibujar.
+    Por eso el reproductor se emite en cada ejecución, siempre con el mismo
+    HTML: así el navegador mantiene el elemento y la música no se corta.
     """
-    destino = slot if slot is not None else st
+    if MODO_AUDIO == "streamlit":
+        with slot.container():
+            st.audio(URL_SOUNDTRACK_RAW, format="audio/mpeg", loop=SONIDO_BUCLE)
+        return
 
-    if not st.session_state.get("audio_widget_mostrado"):
-        st.session_state["audio_widget_mostrado"] = True
-
-        html_player = f"""
+    bucle = "loop" if SONIDO_BUCLE else ""
+    slot.markdown(
+        f"""
         <div style="margin-top: 10px; padding: 10px;
                     background: rgba(0,0,0,0.35); border-radius: 8px;
                     text-align: center; border: 1px solid #4a3619;">
             <p style="color: #d9b45e; font-family: Cinzel, serif;
                       font-size: 0.8rem; margin-bottom: 6px;
                       letter-spacing: 0.2em;">♪ Canto de las Escuelas</p>
-            <audio controls loop preload="auto"
+            <audio controls {bucle} preload="auto"
                    style="width: 100%; max-width: 420px; height: 40px;">
                 <source src="{URL_SOUNDTRACK_RAW}" type="audio/mpeg">
                 Tu navegador no soporta audio HTML5.
             </audio>
         </div>
-        """
-        destino.markdown(html_player, unsafe_allow_html=True)
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 # ----------------------------------------------------------------------
@@ -462,11 +501,19 @@ R_THEOTOKOS = ("María es Madre de Dios (Theotókos), porque quien nació de ell
                "es una sola Persona: el Verbo encarnado.")
 R_FERAZON = ("La fe y la razón son dos fuentes del mismo Dios: se purifican "
              "y se sostienen mutuamente, como enseñó Tomás de Aquino.")
+R_GRACIA = ("Tras el pecado de Adán, el hombre necesita la gracia de Dios para todo bien "
+            "que conduce a la salvación: esta es don, no mérito de sus solas fuerzas.")
+R_FILIOQUE = ("El Espíritu Santo procede eternamente del Padre y del Hijo, "
+              "como de un solo principio.")
+R_PURGATORIO = ("Quienes mueren en gracia pero no del todo purificados se purifican tras la "
+                "muerte, y las oraciones y limosnas de los vivos los ayudan.")
+R_PRESENCIA = ("Cristo está presente entero —Cuerpo, Sangre, Alma y Divinidad— bajo cada "
+               "especie y bajo cada una de sus partes: al partir la hostia no se divide Cristo.")
 
 # ----------------------------------------------------------------------
-#  BANCO DE PREGUNTAS · pool de 6, se juegan PREGUNTAS_POR_PARTIDA
+#  BANCO DE PREGUNTAS · pool base de 10 (+ las de ARCHIVO_EXTRA)
 # ----------------------------------------------------------------------
-PREGUNTAS = [
+PREGUNTAS_BASE = [
     {
         "id": "trinidad",
         "categoria": "I · La Santísima Trinidad",
@@ -509,16 +556,16 @@ PREGUNTAS = [
         "correcta_texto": R_EUCARISTIA,
         "exito": "¡Exacto! Has distinguido con precisión la sustancia de los accidentes.",
         "explicacion": (
-            "La transubstanciación —definida en el Lateranense IV (1215) y confirmada en Trento— "
-            "significa que toda la sustancia del pan se convierte en la sustancia del Cuerpo de Cristo, "
-            "permaneciendo únicamente los accidentes sensibles. «Esto es mi Cuerpo» (Lc 22,19) "
-            "no es metáfora ni simple memorial."
+            "La transubstanciación —definida en el Concilio Lateranense IV (1215) y explicada por "
+            "Santo Tomás— significa que toda la sustancia del pan se convierte en la sustancia del "
+            "Cuerpo de Cristo, permaneciendo únicamente los accidentes sensibles. «Esto es mi Cuerpo» "
+            "(Lc 22,19) no es metáfora ni simple memorial."
         ),
     },
     {
         "id": "magisterio",
         "categoria": "III · La Autoridad de la Iglesia",
-        "imagen": "maestro.jpg",
+        "imagen": "magisterio.jpg",
         "leyenda": "Fig. III · El Maestro de las Escuelas",
         "pregunta": (
             "El maestro de los herejes te desafía ante el tribunal: «Basta la sola Escritura; "
@@ -535,9 +582,9 @@ PREGUNTAS = [
         "exito": "¡Magistral! Has defendido la Tradición apostólica y el Magisterio.",
         "explicacion": (
             "La Revelación nos llega por la Escritura y la Tradición, custodiadas por el Magisterio "
-            "de la Iglesia —así lo enseñó el Concilio de Trento—. La Iglesia no es una invención humana: "
-            "fue fundada por Cristo sobre Pedro (Mt 16,18) y es «columna y fundamento de la verdad» "
-            "(1 Tim 3,15)."
+            "de la Iglesia, como lo enseñaron los Padres y los concilios. El propio Apóstol pide "
+            "mantener las tradiciones recibidas (2 Tes 2,15). La Iglesia no es una invención humana: "
+            "fue fundada por Cristo sobre Pedro (Mt 16,18) y es columna de la verdad (1 Tim 3,15)."
         ),
     },
     {
@@ -615,7 +662,141 @@ PREGUNTAS = [
             "y depura la inteligencia; la fe ilumina lo que la razón no abarca."
         ),
     },
+    {
+        "id": "pelagianismo",
+        "categoria": "VII · La Gracia y el Pecado Original",
+        "imagen": "pelagio.jpg",
+        "leyenda": "Fig. VII · La disputa sobre la gracia",
+        "pregunta": (
+            "Un discípulo de Pelagio sostiene en el claustro: «El hombre nace sin herida alguna "
+            "y puede salvarse por sus solas fuerzas; la gracia es un simple auxilio opcional». "
+            "¿Qué enseña la Iglesia, con Agustín de Hipona?"
+        ),
+        "opciones": [
+            "El hombre se salva por sus propias fuerzas; la gracia solo le facilita el camino.",
+            "El pecado de Adán no dañó a sus descendientes: cada alma nace como Adán antes de pecar.",
+            "El hombre está predestinado de antemano y su libre voluntad no cuenta para nada.",
+            R_GRACIA,
+        ],
+        "correcta_texto": R_GRACIA,
+        "exito": "¡Bien, Fray Julián! Has defendido la necesidad de la gracia.",
+        "explicacion": (
+            "Pelagio (siglo V) negaba el pecado original y afirmaba que la voluntad bastaba para salvarse. "
+            "Agustín de Hipona lo refutó, y su doctrina fue condenada en Cartago (418) y en Éfeso (431); "
+            "el Concilio de Orange (529) afirmó después la primacía de la gracia. "
+            "Cristo mismo advierte que sin Él nada podemos hacer (Jn 15,5): la salvación es don de Dios, "
+            "que sana y eleva nuestra libertad sin anularla."
+        ),
+    },
+    {
+        "id": "filioque",
+        "categoria": "VIII · El Espíritu Santo y el Filioque",
+        "imagen": "filioque.jpg",
+        "leyenda": "Fig. VIII · El monje griego en el exilio",
+        "pregunta": (
+            "Un monje griego exiliado, llegado de Oriente, objeta: «El Espíritu Santo procede solo "
+            "del Padre; vuestro <em>Filioque</em> es una añadidura ilegítima al Credo». "
+            "¿Qué sostiene la fe de la Iglesia latina?"
+        ),
+        "opciones": [
+            "El Espíritu Santo procede solo del Padre; el Hijo no tiene parte en su procesión.",
+            "El Espíritu Santo procede únicamente del Hijo, no del Padre.",
+            R_FILIOQUE,
+            "El Espíritu Santo es una criatura enviada por el Padre y por el Hijo.",
+        ],
+        "correcta_texto": R_FILIOQUE,
+        "exito": "¡Justo! Toledo, tu ciudad, ya lo confesó en el año 589.",
+        "explicacion": (
+            "La Iglesia latina confiesa que el Espíritu procede del Padre y del Hijo como de un solo "
+            "principio. La fórmula <em>Filioque</em> se profesó en el III Concilio de Toledo (589) y fue "
+            "definida en Lyon II (1274) y en Florencia (1439). El Padre es el origen sin origen; el Hijo "
+            "recibe del Padre todo cuanto tiene, también el ser, con Él, principio del Espíritu. "
+            "Cristo promete enviarlo de parte del Padre (Jn 15,26)."
+        ),
+    },
+    {
+        "id": "purgatorio",
+        "categoria": "IX · El Purgatorio",
+        "imagen": "purgatorio.jpg",
+        "leyenda": "Fig. IX · Las almas que se purifican",
+        "pregunta": (
+            "Un valdense te desafía: «No existe el purgatorio; al morir el alma va al cielo o al "
+            "infierno sin más, y rezar por los difuntos es inútil». ¿Qué respondes?"
+        ),
+        "opciones": [
+            "Al morir el alma va al cielo o al infierno sin más; rezar por los difuntos no sirve.",
+            "Las almas duermen sin conciencia hasta el juicio final y nadie puede ayudarlas.",
+            "El purgatorio es un lugar donde los condenados terminan por salvarse tras largos castigos.",
+            R_PURGATORIO,
+        ],
+        "correcta_texto": R_PURGATORIO,
+        "exito": "¡Bien razonado! Has defendido la comunión con los fieles difuntos.",
+        "explicacion": (
+            "Lyon II (1274) y Florencia (1439) enseñaron que las almas de quienes mueren en la caridad "
+            "de Dios, sin haber satisfecho plenamente por sus faltas, se purifican tras la muerte, y que "
+            "los sufragios de los fieles —misas, oraciones, limosnas— les aprovechan. La Escritura lo "
+            "anticipa en la oración por los difuntos de Judas Macabeo (2 Mac 12,45) y en las palabras de "
+            "San Pablo sobre quien se salva pasando por el fuego (1 Cor 3,15)."
+        ),
+    },
+    {
+        "id": "presencia_real",
+        "categoria": "X · La Presencia Real",
+        "imagen": "presencia.jpg",
+        "leyenda": "Fig. X · La hostia partida",
+        "pregunta": (
+            "Un clérigo wiclefita te objeta: «Al partir la hostia se parte el Cuerpo de Cristo; "
+            "y quien comulga solo bajo la especie del pan recibe únicamente medio Cristo». "
+            "¿Qué respondes?"
+        ),
+        "opciones": [
+            "Cristo se divide al partir la hostia: cada fragmento contiene solo una parte de Él.",
+            "Bajo el pan solo está el Cuerpo y bajo el vino solo la Sangre; quien toma una especie recibe medio Cristo.",
+            "Cristo está presente solo mientras dura la celebración y se retira al terminar.",
+            R_PRESENCIA,
+        ],
+        "correcta_texto": R_PRESENCIA,
+        "exito": "¡Magnífico! Has defendido la presencia entera de Cristo en cada especie.",
+        "explicacion": (
+            "Santo Tomás enseña (Suma Teológica III, q. 76) que Cristo entero está bajo cada especie y "
+            "bajo cada parte de ella una vez dividida: la división afecta a los accidentes, no a Cristo, "
+            "que es impasible. El Concilio de Constanza (1415), al condenar los errores de Wiclef, "
+            "confirmó que quien comulga bajo una sola especie recibe a Cristo completo."
+        ),
+    },
 ]
+
+_CAMPOS_PREGUNTA = {"id", "categoria", "pregunta", "opciones",
+                    "correcta_texto", "exito", "explicacion"}
+
+
+def _cargar_extra() -> list[dict]:
+    """Lee ARCHIVO_EXTRA (lista de preguntas con el mismo formato). Ignora las inválidas."""
+    if not os.path.isfile(ARCHIVO_EXTRA):
+        return []
+    try:
+        with open(ARCHIVO_EXTRA, encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(datos, list):
+        return []
+
+    ids = {p["id"] for p in PREGUNTAS_BASE}
+    validas = []
+    for p in datos:
+        if not isinstance(p, dict) or not _CAMPOS_PREGUNTA <= set(p):
+            continue
+        ops = p["opciones"]
+        if (not isinstance(ops, list) or not 2 <= len(ops) <= 4
+                or p["correcta_texto"] not in ops or p["id"] in ids):
+            continue
+        ids.add(p["id"])
+        validas.append(p)
+    return validas
+
+
+PREGUNTAS = PREGUNTAS_BASE + _cargar_extra()
 
 # ----------------------------------------------------------------------
 #  ESTADO DEL JUEGO
@@ -629,6 +810,8 @@ DEFAULTS = {
     "resultado": None,
     "aciertos": 0,
     "fallos": 0,
+    "racha": 0,
+    "mejor_racha": 0,
     "partida_preguntas": None,
     "historial": None,
     "toast": None,
@@ -641,9 +824,6 @@ for _clave, _valor in DEFAULTS.items():
 
 if st.session_state["historial"] is None:
     st.session_state["historial"] = []
-
-if "audio_widget_mostrado" not in st.session_state:
-    st.session_state["audio_widget_mostrado"] = False
 
 
 def _construir_partida() -> list[dict]:
@@ -694,21 +874,37 @@ def responder(indice_opcion: int):
     correcta_txt = f"{'ABCD'[correcta]}) {preg['opciones'][correcta]}"
 
     if indice_opcion == correcta:
-        st.session_state["sabiduria"] = min(100, st.session_state["sabiduria"] + 30)
-        st.session_state["fe"] = min(100, st.session_state["fe"] + 5)
+        st.session_state["racha"] += 1
+        st.session_state["mejor_racha"] = max(
+            st.session_state["mejor_racha"], st.session_state["racha"]
+        )
+        racha = st.session_state["racha"]
+        bono = BONO_RACHA if racha >= 2 else 0
+
+        st.session_state["sabiduria"] = min(
+            100, st.session_state["sabiduria"] + SAB_ACIERTO + bono
+        )
+        st.session_state["fe"] = min(100, st.session_state["fe"] + FE_ACIERTO)
         st.session_state["aciertos"] += 1
         st.session_state["resultado"] = {
             "tipo": "acierto",
             "texto": preg["exito"],
             "explicacion": preg["explicacion"],
+            "bono": bono,
+            "racha": racha,
         }
-        st.session_state["toast"] = "✦ La Verdad te sostiene"
-        st.session_state["toast_icon"] = "📜"
+        if racha >= 2:
+            st.session_state["toast"] = f"✦ Racha de {racha} aciertos"
+            st.session_state["toast_icon"] = "🔥"
+        else:
+            st.session_state["toast"] = "✦ La Verdad te sostiene"
+            st.session_state["toast_icon"] = "📜"
         st.session_state["historial"].append(
             {"categoria": preg["categoria"], "acierto": True}
         )
     else:
-        st.session_state["fe"] = max(0, st.session_state["fe"] - 35)
+        st.session_state["racha"] = 0
+        st.session_state["fe"] = max(0, st.session_state["fe"] - FE_FALLO)
         st.session_state["fallos"] += 1
         st.session_state["resultado"] = {
             "tipo": "fallo",
@@ -775,13 +971,27 @@ def puntos_restantes():
     )
 
 
+def indicador_racha():
+    racha = st.session_state["racha"]
+    if racha >= 2:
+        st.markdown(
+            f"<div class='racha'>🔥 RACHA DE {racha} ACIERTOS · +{BONO_RACHA} SABIDURÍA</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def _nombres_de_catedras() -> str:
+    nombres = [p["categoria"].split("·", 1)[-1].strip().lower() for p in PREGUNTAS]
+    return " · ".join(nombres)
+
+
 def render_inicio():
     fondo_pantalla_inicio()
 
     st.markdown(
         "<div style='text-align:center; font-family:Cinzel,serif; font-size:0.78rem; "
         "letter-spacing:0.35em; color:#a8905e; margin-bottom:0.2rem;'>"
-        "SALAMANTICA · A.D. MCCCCLXXXXIX</div>",
+        f"SALMANTICA · A.D. {ANIO_ROMANO}</div>",
         unsafe_allow_html=True,
     )
     st.title("El Debate de Salamanca")
@@ -814,10 +1024,10 @@ def render_inicio():
             en el patio de las Escuelas Mayores. El aire huele a incienso y a pergamino viejo.
             El tribunal extraerá <strong>{PREGUNTAS_POR_PARTIDA} disputas de entre {total_pool}</strong>,
             al azar, y en orden y forma distintos en cada partida.</p>
-            <p style="color:#a8905e; font-style:italic;">Cátedras del pool: la Trinidad · la Eucaristía ·
-            la Autoridad de la Iglesia · las dos naturalezas de Cristo · la Theotókos · fe y razón.</p>
+            <p style="color:#a8905e; font-style:italic;">Cátedras del pool: {_nombres_de_catedras()}.</p>
             <p style="color:#a8905e; font-style:italic;">Sabiduría 0 &nbsp;·&nbsp; Fe 100
-            &nbsp;·&nbsp; Preguntas restantes {PREGUNTAS_POR_PARTIDA}</p>
+            &nbsp;·&nbsp; Preguntas restantes {PREGUNTAS_POR_PARTIDA}
+            &nbsp;·&nbsp; Racha: +{BONO_RACHA} de Sabiduría desde el segundo acierto seguido</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -831,6 +1041,8 @@ def render_resultado():
     r = st.session_state["resultado"]
 
     if r["tipo"] == "acierto":
+        bono = r.get("bono", 0)
+        extra = f" · Racha ×{r['racha']} (+{bono})" if bono else ""
         st.markdown(
             f"""
             <div class="pergamino acierto" role="status" aria-live="polite">
@@ -839,7 +1051,7 @@ def render_resultado():
                 </div>
                 <p style="color:#f0d59a;">{r['texto']}</p>
                 <p style="font-size:0.98rem; color:#cdbb96;">{r['explicacion']}</p>
-                <p class="firma">+30 de Sabiduría · +5 de Fe</p>
+                <p class="firma">+{SAB_ACIERTO + bono} de Sabiduría · +{FE_ACIERTO} de Fe{extra}</p>
             </div>
             """,
             unsafe_allow_html=True,
@@ -855,7 +1067,7 @@ def render_resultado():
                 <p style="color:#d9b45e; margin-top:0.6rem;">
                     <strong>Respuesta correcta:</strong> {r['correcta']}</p>
                 <p style="font-size:0.98rem; color:#cdbb96;">{r['explicacion']}</p>
-                <p class="firma">−35 de Fe</p>
+                <p class="firma">−{FE_FALLO} de Fe · Racha rota</p>
             </div>
             """,
             unsafe_allow_html=True,
@@ -888,6 +1100,7 @@ def render_examen():
         unsafe_allow_html=True,
     )
     puntos_restantes()
+    indicador_racha()
 
     preg = partida[indice]
 
@@ -961,6 +1174,7 @@ def render_final():
         "font-size:0.8rem; margin-bottom:1.2rem;'>"
         f"Sabiduría {sab} · Fe {fe} · Aciertos {aciertos}/{total} · "
         f"Fallos {st.session_state['fallos']}/{total} · "
+        f"Mejor racha {st.session_state['mejor_racha']} · "
         f"Sin examinar {st.session_state['preguntas_restantes']}</div>",
         unsafe_allow_html=True,
     )
@@ -1024,7 +1238,7 @@ def render_final():
 consumir_toast()
 
 slot_audio = st.empty()
-musica_de_fondo(slot_audio)
+musica_de_fondo(slot_audio)      # en cada ejecución, siempre idéntico
 
 if st.session_state["pantalla"] == "inicio":
     render_inicio()
@@ -1032,3 +1246,12 @@ elif st.session_state["pantalla"] == "examen":
     render_examen()
 else:
     render_final()
+```
+
+Instrucciones finales:
+
+1. Copia todo este código.
+2. Ve a tu archivo app.py en GitHub y dale al lápiz para editar.
+3. Borra todo y pega esto.
+4. Dale a Commit changes.
+5. ¡Abre tu juego y disfruta de la experiencia completa con música! 🎵⚔️📜
